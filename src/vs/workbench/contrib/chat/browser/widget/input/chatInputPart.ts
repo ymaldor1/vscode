@@ -182,40 +182,8 @@ const CachedLanguageModelsKey = 'chat.cachedLanguageModels.v2';
 const CHAT_INPUT_PICKER_COLLAPSE_WIDTH = 280;
 const PERMISSION_LEVEL_OPTION_ID = 'permissionLevel';
 
-export function observeChatInputHiddenLayoutState(
-	inputPart: HTMLElement,
-	persistentContent: HTMLElement,
-	toolConfirmation: HTMLElement,
-): IDisposable {
-	const store = new DisposableStore();
-	const targetWindow = dom.getWindow(inputPart);
-	const update = () => {
-		const hasVisiblePersistentContent = Array.from(persistentContent.children)
-			.some(child => !child.classList.contains('hidden'));
-		const hasVisibleToolConfirmation = toolConfirmation.getAttribute('aria-hidden') !== 'true';
-		inputPart.classList.toggle('chat-input-has-visible-content', hasVisiblePersistentContent || hasVisibleToolConfirmation);
-	};
-
-	const persistentChildStateObserver = new targetWindow.MutationObserver(update);
-	store.add(toDisposable(() => persistentChildStateObserver.disconnect()));
-	const observePersistentChildren = () => {
-		persistentChildStateObserver.disconnect();
-		for (const child of persistentContent.children) {
-			persistentChildStateObserver.observe(child, { attributes: true, attributeFilter: ['class'] });
-		}
-		update();
-	};
-
-	const persistentChildrenObserver = new targetWindow.MutationObserver(observePersistentChildren);
-	store.add(toDisposable(() => persistentChildrenObserver.disconnect()));
-	persistentChildrenObserver.observe(persistentContent, { childList: true });
-
-	const toolConfirmationObserver = new targetWindow.MutationObserver(update);
-	store.add(toDisposable(() => toolConfirmationObserver.disconnect()));
-	toolConfirmationObserver.observe(toolConfirmation, { attributes: true, attributeFilter: ['aria-hidden'] });
-
-	observePersistentChildren();
-	return store;
+export function updateChatInputHiddenLayoutState(inputPart: HTMLElement, hasVisiblePersistentContent: boolean, hasVisibleToolConfirmation: boolean): void {
+	inputPart.classList.toggle('chat-input-has-visible-content', hasVisiblePersistentContent || hasVisibleToolConfirmation);
 }
 
 export interface IChatInputStyles {
@@ -478,6 +446,8 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 	private chatInputNotificationContainer!: HTMLElement;
 	private chatGoalBannerContainer!: HTMLElement;
 	private persistentContentContainer!: HTMLElement;
+	private _hasVisiblePersistentContent = false;
+	private _hasVisibleToolConfirmation = false;
 	private inputContainer!: HTMLElement;
 	private inputAndSideToolbar!: HTMLElement;
 	private readonly _notificationWidget = this._register(new MutableDisposable<ChatInputNotificationWidget>());
@@ -500,6 +470,18 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 
 	get persistentContentContainerElement(): HTMLElement {
 		return this.persistentContentContainer;
+	}
+
+	get hasVisibleContentWhenInputHidden(): boolean {
+		return this._hasVisiblePersistentContent || this._hasVisibleToolConfirmation;
+	}
+
+	setPersistentContentVisible(visible: boolean): void {
+		if (this._hasVisiblePersistentContent === visible) {
+			return;
+		}
+		this._hasVisiblePersistentContent = visible;
+		this._updateHiddenInputLayoutState();
 	}
 
 	get gettingStartedTipContainerElement(): HTMLElement {
@@ -3138,8 +3120,7 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 		this.chatQuestionCarouselContainer = elements.chatQuestionCarouselContainer;
 		this.chatPlanReviewContainer = elements.chatPlanReviewContainer;
 		this.chatToolConfirmationCarouselContainer = elements.chatToolConfirmationCarouselContainer;
-		dom.hide(this.chatToolConfirmationCarouselContainer);
-		this._register(observeChatInputHiddenLayoutState(this.container, this.persistentContentContainer, this.chatToolConfirmationCarouselContainer));
+		this._setToolConfirmationCarouselVisible(false);
 		this._register(this.chatInputNoticeHubService.registerHost(this.noticeHost, this.container));
 		this.chatInputNotificationContainer = elements.chatInputNotificationContainer;
 		this._register(registerChatInputOnboardingHosts(
@@ -4318,7 +4299,7 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 			this._onDidChangeActiveConfirmationSubagent.fire(part.activeSubAgentInvocationId);
 		}
 		dom.append(this.chatToolConfirmationCarouselContainer, part.domNode);
-		dom.show(this.chatToolConfirmationCarouselContainer);
+		this._setToolConfirmationCarouselVisible(true);
 		this.updateToolConfirmationCarouselMaxHeight();
 
 		this._register(Event.once(part.onDidEmpty)(() => {
@@ -4326,7 +4307,7 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 			if (this._currentSessionKey === capturedKey) {
 				this._onDidChangeActiveConfirmationSubagent.fire(undefined);
 				dom.clearNode(this.chatToolConfirmationCarouselContainer);
-				dom.hide(this.chatToolConfirmationCarouselContainer);
+				this._setToolConfirmationCarouselVisible(false);
 			}
 		}));
 
@@ -4370,7 +4351,7 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 		}
 		this._onDidChangeActiveConfirmationSubagent.fire(undefined);
 		dom.clearNode(this.chatToolConfirmationCarouselContainer);
-		dom.hide(this.chatToolConfirmationCarouselContainer);
+		this._setToolConfirmationCarouselVisible(false);
 	}
 
 	/**
@@ -4381,12 +4362,22 @@ export class ChatInputPart extends Disposable implements IHistoryNavigationWidge
 		const carousel = this._currentToolConfirmationCarousel;
 		if (carousel && carousel.pendingCount > 0) {
 			dom.append(this.chatToolConfirmationCarouselContainer, carousel.domNode);
-			dom.show(this.chatToolConfirmationCarouselContainer);
+			this._setToolConfirmationCarouselVisible(true);
 			this.updateToolConfirmationCarouselMaxHeight();
 		} else {
-			dom.hide(this.chatToolConfirmationCarouselContainer);
+			this._setToolConfirmationCarouselVisible(false);
 		}
 		this._onDidChangeActiveConfirmationSubagent.fire(carousel?.activeSubAgentInvocationId);
+	}
+
+	private _setToolConfirmationCarouselVisible(visible: boolean): void {
+		this._hasVisibleToolConfirmation = visible;
+		dom.setVisibility(visible, this.chatToolConfirmationCarouselContainer);
+		this._updateHiddenInputLayoutState();
+	}
+
+	private _updateHiddenInputLayoutState(): void {
+		updateChatInputHiddenLayoutState(this.container, this._hasVisiblePersistentContent, this._hasVisibleToolConfirmation);
 	}
 
 	setWorkingSetCollapsed(collapsed: boolean): void {

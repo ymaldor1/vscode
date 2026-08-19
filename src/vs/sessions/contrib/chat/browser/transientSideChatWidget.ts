@@ -184,6 +184,7 @@ export function getTransientSideChatPresentation(status: SessionStatus): {
 
 export class TransientSideChatWidget extends Disposable {
 	readonly element: HTMLElement;
+	readonly hasContent: IObservable<boolean>;
 
 	private readonly _card: HTMLElement;
 	private readonly _header: HTMLElement;
@@ -313,6 +314,7 @@ export class TransientSideChatWidget extends Disposable {
 				.find(candidate => isEqual(candidate.sourceChatResource, source.chat.resource));
 			return state ? this._transientSideChatService.resolveState(state) : undefined;
 		});
+		this.hasContent = derived(this, reader => this._state.read(reader) !== undefined);
 		this._register(autorun(reader => {
 			const activeSideChats = new Set(this._transientSideChatService.states.read(reader).map(state => state.sideChatResource.toString()));
 			for (const resource of this._announcedSideChatResources) {

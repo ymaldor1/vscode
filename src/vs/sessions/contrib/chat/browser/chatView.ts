@@ -267,6 +267,9 @@ export class ChatView extends AbstractChatView {
 		// Floating status pills above the input.
 		this._chatPills = this._register(instantiationService.createInstance(SessionChatInputToolbar));
 		this._register(chatPillsDebugService.register(this._chatPills, this._banners, this._isActiveObs));
+		this._register(autorun(reader => {
+			this._widget.inputPart.setPersistentContentVisible(this._transientSideChat.hasContent.read(reader) || this._chatPills.isVisible.read(reader));
+		}));
 		this._ensureBannersMounted();
 
 		this._register(this.configurationService.onDidChangeConfiguration(e => {

@@ -82,6 +82,7 @@ function turnDataEqual(a: ITurnData, b: ITurnData): boolean {
 export class SessionChatInputToolbar extends Disposable {
 
 	readonly element: HTMLElement;
+	readonly isVisible: IObservable<boolean>;
 
 	/** Sentinel distinguishing "no override" from an explicit `undefined` session. */
 	private readonly _sessionOverride = observableValue<IActiveSession | undefined | 'unset'>('sessionOverride', 'unset');
@@ -167,9 +168,9 @@ export class SessionChatInputToolbar extends Disposable {
 		this._backgroundActivities = this._register(instantiationService.createInstance(SessionBackgroundActivitiesControl, this._session, this._chat, turnStatusPillsEnabled));
 		this.element.appendChild(this._backgroundActivities.element);
 
+		this.isVisible = derived(this, reader => pills.isVisible.read(reader) || this._browsers.isVisible.read(reader) || this._backgroundActivities.isVisible.read(reader));
 		this._register(autorun(reader => {
-			const anyVisible = pills.isVisible.read(reader) || this._browsers.isVisible.read(reader) || this._backgroundActivities.isVisible.read(reader);
-			this.element.classList.toggle('hidden', !anyVisible);
+			this.element.classList.toggle('hidden', !this.isVisible.read(reader));
 		}));
 	}
 

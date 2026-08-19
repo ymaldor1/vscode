@@ -3581,8 +3581,10 @@ export class ChatWidget extends Disposable implements IChatWidget {
 			: this.inputPartMaxHeightOverride !== undefined
 				? Math.max(0, this.inputPartMaxHeightOverride - chatSuggestNextWidgetHeight - MIN_LIST_HEIGHT)
 				: Math.max(0, height - chatSuggestNextWidgetHeight - MIN_LIST_HEIGHT);
-		this.inputPart.setMaxHeight(inputMaxHeight);
-		this.inputPart.layout(width);
+		if (this._inputVisible || this.inputPart.hasVisibleContentWhenInputHidden) {
+			this.inputPart.setMaxHeight(inputMaxHeight);
+			this.inputPart.layout(width);
+		}
 
 		this._layoutListForInputHeight();
 		this._onDidLayout.fire({ width, height });
@@ -3613,7 +3615,9 @@ export class ChatWidget extends Disposable implements IChatWidget {
 		const { height, width } = this.bodyDimension;
 		const chatSuggestNextWidgetHeight = this.chatSuggestNextWidget.height;
 
-		const inputHeight = this._inputVisible ? this.inputPart.height.get() : this.inputPart.element.offsetHeight;
+		const inputHeight = this._inputVisible
+			? this.inputPart.height.get()
+			: this.inputPart.hasVisibleContentWhenInputHidden ? this.inputPart.element.offsetHeight : 0;
 		const readOnlyBannerHeight = this.readOnlyBanner?.visible ? CHAT_READ_ONLY_BANNER_HEIGHT : 0;
 		const lastElementVisible = this.listWidget.isScrolledToBottom;
 		const lastItem = this.listWidget.lastItem;
