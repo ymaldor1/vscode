@@ -11,7 +11,7 @@ import { IChat, ISession } from '../../../../services/sessions/common/session.js
 import { ISendRequestOptions, ISessionsManagementService } from '../../../../services/sessions/common/sessionsManagement.js';
 import { ISessionsPartService } from '../../../../services/sessions/browser/sessionsPartService.js';
 import { ISessionsService } from '../../../../services/sessions/browser/sessionsService.js';
-import { presentAndSendSideChat } from '../../browser/sideChatOrchestration.js';
+import { SideChatOrchestrationService } from '../../browser/sideChatOrchestration.js';
 import { ITransientSideChatService } from '../../browser/transientSideChatService.js';
 
 suite('SideChatOrchestration', () => {
@@ -21,13 +21,16 @@ suite('SideChatOrchestration', () => {
 	const sideChat = upcastPartial<IChat>({ resource: URI.parse('test:///chat/side') });
 	const session = upcastPartial<ISession>({ sessionId: 'session', resource: URI.parse('test:///session') });
 
-	function setup(presentedTransiently: boolean) {
+	function setup(presentedTransiently: boolean, sendError?: Error) {
 		const calls: string[] = [];
 		let sendOptions: ISendRequestOptions | undefined;
 		const managementService = upcastPartial<ISessionsManagementService>({
 			sendRequest: async (_session, chat, options) => {
 				calls.push(`send:${chat.resource.toString()}`);
 				sendOptions = options;
+				if (sendError) {
+					throw sendError;
+				}
 			},
 		});
 		const sessionsService = upcastPartial<ISessionsService>({
@@ -47,13 +50,17 @@ suite('SideChatOrchestration', () => {
 			},
 			markFailed: sideChat => calls.push(`failed:${sideChat.toString()}`),
 		});
-		return { managementService, sessionsService, sessionsPartService, transientService, calls, sendOptions: () => sendOptions };
+		return {
+			orchestrationService: new SideChatOrchestrationService(managementService, sessionsService, sessionsPartService, transientService),
+			calls,
+			sendOptions: () => sendOptions,
+		};
 	}
 
 	test('keeps a transient side chat out of visible navigation while awaiting its send', async () => {
-		const { managementService, sessionsService, sessionsPartService, transientService, calls, sendOptions } = setup(true);
+		const { orchestrationService, calls, sendOptions } = setup(true);
 
-		await presentAndSendSideChat(managementService, sessionsService, sessionsPartService, transientService, session, sourceChat, sideChat, { query: 'question' });
+		await orchestrationService.presentAndSend(session, sourceChat, sideChat, { query: 'question' });
 
 		assert.deepStrictEqual({
 			calls,
@@ -69,26 +76,24 @@ suite('SideChatOrchestration', () => {
 	});
 
 	test('marks a transient card failed when its awaited send rejects', async () => {
-		const { sessionsService, sessionsPartService, transientService, calls } = setup(true);
-		const managementService = upcastPartial<ISessionsManagementService>({
-			sendRequest: async () => { throw new Error('send failed'); },
-		});
+		const { orchestrationService, calls } = setup(true, new Error('send failed'));
 
 		await assert.rejects(
-			presentAndSendSideChat(managementService, sessionsService, sessionsPartService, transientService, session, sourceChat, sideChat, { query: 'question' }),
+			orchestrationService.presentAndSend(session, sourceChat, sideChat, { query: 'question' }),
 			/send failed/,
 		);
 
 		assert.deepStrictEqual(calls, [
 			`show:${sourceChat.resource.toString()}:${sideChat.resource.toString()}:question`,
+			`send:${sideChat.resource.toString()}`,
 			`failed:${sideChat.resource.toString()}`,
 		]);
 	});
 
 	test('falls back to the normal full chat when no source view can host it', async () => {
-		const { managementService, sessionsService, sessionsPartService, transientService, calls, sendOptions } = setup(false);
+		const { orchestrationService, calls, sendOptions } = setup(false);
 
-		await presentAndSendSideChat(managementService, sessionsService, sessionsPartService, transientService, session, sourceChat, sideChat, { query: 'question' });
+		await orchestrationService.presentAndSend(session, sourceChat, sideChat, { query: 'question' });
 
 		assert.deepStrictEqual({
 			calls,

@@ -30,6 +30,7 @@ import { ISessionsService } from '../../../../services/sessions/browser/sessions
 import { IChat, ISession, SessionStatus } from '../../../../services/sessions/common/session.js';
 import { ISendRequestOptions, ISessionsManagementService } from '../../../../services/sessions/common/sessionsManagement.js';
 import { ITransientSideChatService } from '../../browser/transientSideChatService.js';
+import { ISideChatOrchestrationService, SideChatOrchestrationService } from '../../browser/sideChatOrchestration.js';
 
 suite('BtwSlashCommandContribution', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
@@ -118,6 +119,7 @@ suite('BtwSlashCommandContribution', () => {
 				return true;
 			},
 		}));
+		instantiationService.stub(ISideChatOrchestrationService, instantiationService.createInstance(SideChatOrchestrationService));
 		instantiationService.stub(INotificationService, new TestNotificationService());
 		instantiationService.stub(ILogService, new NullLogService());
 

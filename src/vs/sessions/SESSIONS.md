@@ -387,6 +387,8 @@ migrated forward.
 `/btw` and the response-selection side-question affordance create normal
 provider-backed side chats. The experiment-driven
 `chat.agentSessions.transientSideChat` setting defaults to false.
+`ISideChatOrchestrationService` owns the shared create, presentation, and send
+sequence for slash-command, selection, and generic side-chat entry points.
 When it is enabled and the source `ChatView` has a live transient host, the new
 chat is closed with `skipHistory` and represented by an in-memory answer card
 above the unchanged source composer. Its send uses `preserveActiveChat`, so

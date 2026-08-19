@@ -48,6 +48,7 @@ import { ISessionsChatViewStateService, SessionsChatViewStateService } from './c
 import { SessionsChatResponseFileChangesService } from './sessionTurnChanges.js';
 import { IChatResponseFileChangesService } from '../../../../workbench/contrib/chat/browser/chatResponseFileChangesService.js';
 import { AGENT_SESSIONS_TRANSIENT_SIDE_CHAT_SETTING, ITransientSideChatService, TransientSideChatService } from './transientSideChatService.js';
+import { ISideChatOrchestrationService, SideChatOrchestrationService } from './sideChatOrchestration.js';
 
 
 class NewChatInSessionsWindowAction extends Action2 {
@@ -132,6 +133,7 @@ registerSingleton(IChatViewFactory, ChatViewFactory, InstantiationType.Delayed);
 registerSingleton(ISessionsChatViewStateService, SessionsChatViewStateService, InstantiationType.Delayed);
 registerSingleton(IChatResponseFileChangesService, SessionsChatResponseFileChangesService, InstantiationType.Delayed);
 registerSingleton(ITransientSideChatService, TransientSideChatService, InstantiationType.Delayed);
+registerSingleton(ISideChatOrchestrationService, SideChatOrchestrationService, InstantiationType.Delayed);
 
 // register accessibility help
 AccessibleViewRegistry.register(new SessionsChatAccessibilityHelp());

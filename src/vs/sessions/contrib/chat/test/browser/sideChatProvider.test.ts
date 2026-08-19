@@ -27,6 +27,7 @@ import { ISessionsService } from '../../../../services/sessions/browser/sessions
 import { ChatOriginKind, IChat, SessionStatus } from '../../../../services/sessions/common/session.js';
 import { IActiveSession, ISendRequestOptions, ISessionsManagementService } from '../../../../services/sessions/common/sessionsManagement.js';
 import { ITransientSideChatService } from '../../browser/transientSideChatService.js';
+import { ISideChatOrchestrationService, SideChatOrchestrationService } from '../../browser/sideChatOrchestration.js';
 
 suite('SessionsSideChatProviderContribution', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
@@ -108,6 +109,7 @@ suite('SessionsSideChatProviderContribution', () => {
 				return options.presentTransiently ?? false;
 			},
 		}));
+		instantiationService.stub(ISideChatOrchestrationService, instantiationService.createInstance(SideChatOrchestrationService));
 		instantiationService.stub(IChatWidgetService, upcastPartial<IChatWidgetService>({
 			getWidgetBySessionResource: () => options.widgetFactory?.(callOrder) ?? options.widget,
 		}));

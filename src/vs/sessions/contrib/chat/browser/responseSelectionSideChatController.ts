@@ -15,13 +15,10 @@ import { editorSelectionBackground, editorSelectionForeground } from '../../../.
 import { registerThemingParticipant } from '../../../../platform/theme/common/themeService.js';
 import { IChatWidget } from '../../../../workbench/contrib/chat/browser/chat.js';
 import { FeedbackInputWidget } from '../../agentFeedback/browser/feedbackInputWidget.js';
-import { ISessionsService } from '../../../services/sessions/browser/sessionsService.js';
-import { ISessionsPartService } from '../../../services/sessions/browser/sessionsPartService.js';
 import { IChat, ISession, SessionStatus } from '../../../services/sessions/common/session.js';
 import { ISessionsManagementService } from '../../../services/sessions/common/sessionsManagement.js';
 import { IResolvedResponseSelection, resolveResponseSelection } from './responseSelectionResolver.js';
-import { createAndPresentSideChat, sendSideChat } from './sideChatOrchestration.js';
-import { ITransientSideChatService } from './transientSideChatService.js';
+import { ISideChatOrchestrationService, SideChatPresentation } from './sideChatOrchestration.js';
 
 /**
  * Name of the CSS custom highlight that stands in for the native selection
@@ -110,9 +107,7 @@ export class ResponseSelectionSideChatController extends Disposable {
 	constructor(
 		private readonly _widget: IChatWidget,
 		@ISessionsManagementService private readonly _sessionsManagementService: ISessionsManagementService,
-		@ISessionsService private readonly _sessionsService: ISessionsService,
-		@ISessionsPartService private readonly _sessionsPartService: ISessionsPartService,
-		@ITransientSideChatService private readonly _transientSideChatService: ITransientSideChatService,
+		@ISideChatOrchestrationService private readonly _sideChatOrchestrationService: ISideChatOrchestrationService,
 		@ILogService private readonly _logService: ILogService,
 		@INotificationService private readonly _notificationService: INotificationService,
 	) {
@@ -398,23 +393,13 @@ export class ResponseSelectionSideChatController extends Disposable {
 	private async _createAndSendSideChat(session: ISession, sourceChat: IChat, turnId: string, selectedText: string, query: string, generation: number): Promise<void> {
 		let presentedTransiently = false;
 		try {
-			const presented = await createAndPresentSideChat(
-				this._sessionsManagementService,
-				this._sessionsService,
-				this._sessionsPartService,
-				this._transientSideChatService,
-				session,
-				sourceChat,
-				turnId,
-				query,
-				{ text: selectedText },
-			);
-			presentedTransiently = presented.presentedTransiently;
+			const prepared = await this._sideChatOrchestrationService.createAndPresent(session, sourceChat, turnId, query, { text: selectedText });
+			presentedTransiently = prepared.presentation === SideChatPresentation.Transient;
 			if (presentedTransiently && this._generation === generation) {
 				this._dismissAfterTransientPresentation();
 			}
 
-			await sendSideChat(this._sessionsManagementService, this._transientSideChatService, session, presented.sideChat, { query }, presentedTransiently);
+			await prepared.send({ query });
 			if (!presentedTransiently && this._generation === generation) {
 				this._input.setBusy(false);
 				this._dismiss();
