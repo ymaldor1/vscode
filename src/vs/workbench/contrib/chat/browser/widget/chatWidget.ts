@@ -1113,7 +1113,9 @@ export class ChatWidget extends Disposable implements IChatWidget {
 			}
 		}).filter(isDefined);
 
-		this._register(this.chatWidgetService.register(this));
+		if (this.viewOptions.registerInWidgetService !== false) {
+			this._register(this.chatWidgetService.register(this));
+		}
 
 		const parsedInput = observableFromEvent(this.onDidChangeParsedInput, () => this.parsedInput);
 		this._register(autorun(r => {

@@ -334,6 +334,8 @@ export interface IChatWidgetViewOptions {
 	enableChatPet?: boolean;
 	/** Whether this widget renders the transcript's scroll-to-bottom button. Defaults to true. */
 	renderScrollToBottomButton?: boolean;
+	/** Whether this widget is discoverable through {@link IChatWidgetService}. Defaults to true. */
+	registerInWidgetService?: boolean;
 }
 
 export interface IChatViewViewContext {

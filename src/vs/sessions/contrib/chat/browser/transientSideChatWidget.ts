@@ -526,6 +526,7 @@ export class TransientSideChatWidget extends Disposable {
 				isSessionsWindow: true,
 				enableChatPet: false,
 				renderScrollToBottomButton: false,
+				registerInWidgetService: false,
 			},
 			this._buildStyles(),
 		);
