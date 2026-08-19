@@ -1038,8 +1038,10 @@ suite('SessionsManagementService', () => {
 			mainChat: constObservable(chat),
 		});
 		let providerCompleted = false;
+		let providerOptions: ISendRequestOptions | undefined;
 		const provider = new class extends TestSessionsProvider {
-			override async sendRequest(): Promise<ISession> {
+			override async sendRequest(_sessionId: string, _chatResource: URI, options: ISendRequestOptions): Promise<ISession> {
+				providerOptions = options;
 				await Promise.resolve();
 				providerCompleted = true;
 				return session;
@@ -1052,7 +1054,15 @@ suite('SessionsManagementService', () => {
 		const options: IManagementSendRequestOptions = { query: 'hi', preserveActiveChat: true };
 		await service.sendRequest(session, chat, options);
 
-		assert.deepStrictEqual({ providerCompleted, sameOptions: willSendOptions === options }, { providerCompleted: true, sameOptions: true });
+		assert.deepStrictEqual({
+			providerCompleted,
+			sameOptions: willSendOptions === options,
+			providerOptions,
+		}, {
+			providerCompleted: true,
+			sameOptions: true,
+			providerOptions: { query: 'hi' },
+		});
 	});
 
 	test('mirrored follow-up requests preserve submitted attachments', () => {

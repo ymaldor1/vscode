@@ -24,7 +24,7 @@ import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uri
 import { getSessionReferenceResource } from './sessionReference.js';
 import { IChatDeletedEvent, ICreateNewChatInSessionOptions, ICreateNewSessionOptions, IDeferredNewSessionRequestOptions, IProviderSessionType, ISendRequestEndEvent, ISendRequestOptions, ISendRequestSentEvent, ISendRequestWillEvent, ISessionsChangeEvent, ISessionsManagementService, NewSessionRequestOptions, WorkspaceNotTrustedError } from '../common/sessionsManagement.js';
 import { ISessionsProvidersChangeEvent, ISessionsProvidersService } from './sessionsProvidersService.js';
-import { IDeleteChatOptions, ISessionChangeEvent, ISessionsProvider } from '../common/sessionsProvider.js';
+import { IDeleteChatOptions, ISendRequestOptions as ISessionsProviderSendRequestOptions, ISessionChangeEvent, ISessionsProvider } from '../common/sessionsProvider.js';
 import { ChatModelSource, IChat, ISession, ISessionWorkspace, ISideChatSelection, SessionStatus, ISessionType } from '../common/session.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -629,9 +629,9 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 	 * For a `/troubleshoot` request, strip any `#session` marker attachments and
 	 * append a `Session log:` line with the resolved host-local `events.jsonl`
 	 * path(s) — the referenced sessions if present, otherwise the current one.
-	 * Returns `options` unchanged when there is nothing to do.
 	 */
-	private _augmentOptionsForTroubleshoot(session: ISession, options: ISendRequestOptions): ISendRequestOptions {
+	private _augmentOptionsForTroubleshoot(session: ISession, options: ISendRequestOptions): ISessionsProviderSendRequestOptions {
+		const { background: _background, preserveActiveChat: _preserveActiveChat, ...providerOptions } = options;
 		// Separate any `#session` reference attachments from the real context.
 		const referencedResources: URI[] = [];
 		let remainingAttachments: IChatRequestVariableEntry[] | undefined;
@@ -652,11 +652,11 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 
 		const isTroubleshoot = /^\s*\/troubleshoot\b/.test(options.query);
 		if (!isTroubleshoot && referencedResources.length === 0) {
-			return options;
+			return providerOptions;
 		}
 
 		// Drop the reference attachments (only meaningful to us, not the model).
-		let result = options;
+		let result = providerOptions;
 		if (remainingAttachments) {
 			result = { ...result, attachedContext: remainingAttachments.length ? remainingAttachments : undefined };
 		}
