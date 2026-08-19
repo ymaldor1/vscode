@@ -413,7 +413,8 @@ Use the narrowest mechanism that represents the change:
 - provider catalog events for sessions entering, leaving, or being replaced in
   the catalog;
 - management lifecycle events for operation milestones initiated through the
-  management service, including paired send start and settlement notifications;
+  management service, including send start and settlement notifications paired
+  by a service-issued request id;
 - direct service calls for orchestration and control flow.
 
 Do not add an event that mirrors an observable value. Do not use storage keys or

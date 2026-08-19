@@ -1173,6 +1173,52 @@ suite('SessionsManagementService', () => {
 		assert.strictEqual(activeAfterPreservedCompletion, materializedChat.resource.toString());
 	});
 
+	test('an earlier send cannot clear a later follow when options are reused', async () => {
+		const mainChat: IChat = { ...stubChat, resource: URI.parse('test:///chat/main'), title: constObservable('main') };
+		const sideChat: IChat = { ...stubChat, resource: URI.parse('test:///chat/side'), title: constObservable('side') };
+		const materializedChat: IChat = { ...stubChat, resource: URI.parse('test:///chat/materialized'), title: constObservable('materialized') };
+		const chats = observableValue<readonly IChat[]>('test.chats', [mainChat, sideChat]);
+		const session = stubSession({
+			sessionId: 's1',
+			providerId: 'test',
+			chats,
+			mainChat: constObservable(mainChat),
+			capabilities: constObservable({ supportsMultipleChats: true }),
+		});
+		const firstStarted = new DeferredPromise<void>();
+		const firstCompleted = new DeferredPromise<void>();
+		const secondStarted = new DeferredPromise<void>();
+		const secondCompleted = new DeferredPromise<void>();
+		const provider = new class extends TestSessionsProvider {
+			override async sendRequest(_sessionId: string, chatResource: URI): Promise<ISession> {
+				if (chatResource.toString() === mainChat.resource.toString()) {
+					firstStarted.complete();
+					await firstCompleted.p;
+				} else {
+					secondStarted.complete();
+					await secondCompleted.p;
+				}
+				return session;
+			}
+		}(session);
+		const { service, view } = createSessionsManagementService(session, disposables, provider);
+		await view.openSession(session.resource);
+		const options = { query: 'shared options' };
+
+		const firstSend = service.sendRequest(session, mainChat, options);
+		await firstStarted.p;
+		const secondSend = service.sendRequest(session, sideChat, options);
+		await secondStarted.p;
+		firstCompleted.complete();
+		await firstSend;
+		chats.set([mainChat, sideChat, materializedChat], undefined);
+		const activeAfterFirstCompletion = view.activeSession.get()?.activeChat.get().resource.toString();
+		secondCompleted.complete();
+		await secondSend;
+
+		assert.strictEqual(activeAfterFirstCompletion, materializedChat.resource.toString());
+	});
+
 	test('a failed foreground send clears its exact send follow', async () => {
 		const mainChat: IChat = { ...stubChat, resource: URI.parse('test:///chat/main'), title: constObservable('main') };
 		const sideChat: IChat = { ...stubChat, resource: URI.parse('test:///chat/side'), title: constObservable('side') };

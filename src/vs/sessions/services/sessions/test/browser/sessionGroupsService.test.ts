@@ -61,7 +61,7 @@ suite('SessionGroupsService', () => {
 
 	/** Simulate a new-session send: dispatch (`onWillSendRequest`) then start. */
 	function sendNewSession(draftId: string, committedId: string = draftId): void {
-		willSendRequestEmitter.fire({ session: createSession(draftId), options: { query: 'test' } });
+		willSendRequestEmitter.fire({ requestId: 1, session: createSession(draftId), options: { query: 'test' } });
 		if (committedId !== draftId) {
 			sessionReplacedEmitter.fire({ from: createSession(draftId), to: createSession(committedId) });
 		}
@@ -328,7 +328,7 @@ suite('SessionGroupsService', () => {
 
 		// Dispatch a send for A, then arm B before A's start commits.
 		service.setPendingNewSessionGroup(a.id);
-		willSendRequestEmitter.fire({ session: createSession('a-draft'), options: { query: 'test' } });
+		willSendRequestEmitter.fire({ requestId: 1, session: createSession('a-draft'), options: { query: 'test' } });
 		service.setPendingNewSessionGroup(b.id);
 
 		sessionStartedEmitter.fire(createSession('a-draft'));

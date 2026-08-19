@@ -146,6 +146,7 @@ export interface ISessionsChangeEvent {
 
 /** Payload for {@link ISessionsManagementService.onWillSendRequest}. */
 export interface ISendRequestWillEvent {
+	readonly requestId: number;
 	readonly session: ISession;
 	readonly options: ISendRequestOptions;
 }
@@ -173,10 +174,8 @@ export interface ISendRequestSentEvent {
 
 /** Payload for {@link ISessionsManagementService.onDidEndSendRequest}. */
 export interface ISendRequestEndEvent {
+	readonly requestId: number;
 	readonly session: ISession;
-	/**
-	 * The exact options object emitted by {@link ISessionsManagementService.onWillSendRequest}.
-	 */
 	readonly options: ISendRequestOptions;
 }
 
@@ -330,8 +329,8 @@ export interface ISessionsManagementService {
 
 	/**
 	 * Fires immediately before a chat request is sent from this window via
-	 * {@link sendNewChatRequest} or {@link sendRequest}. The exact options object
-	 * is repeated by the paired send events for per-send correlation.
+	 * {@link sendNewChatRequest} or {@link sendRequest}. The request id is
+	 * repeated by {@link onDidEndSendRequest} for per-send correlation.
 	 */
 	readonly onWillSendRequest: Event<ISendRequestWillEvent>;
 

@@ -96,6 +96,7 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 	 * which fires synchronously inside the same provider call.
 	 */
 	private readonly _pendingSendChatResources = new Set<string>();
+	private _sendRequestIdPool = 0;
 
 	constructor(
 		@ILogService private readonly logService: ILogService,
@@ -710,7 +711,7 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 		// fires this from within `_sendNewChatRequestInBackground`. The view
 		// service observes the will/end send pair to keep the newest chat
 		// active in the visible slot while the send materialises.
-		this._onWillSendRequest.fire({ session, options });
+		const requestId = this._fireWillSendRequest(session, options);
 		try {
 			// Ask the provider to create the new chat, then send the request.
 			const chat = await provider.createNewChat(session.sessionId, options.query);
@@ -730,7 +731,7 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 			this._onDidStartSession.fire(updatedSession);
 			this._onDidSendRequest.fire({ session: updatedSession, chat, isNewSession: true, isNewChat: true, options });
 		} finally {
-			this._onDidEndSendRequest.fire({ session, options });
+			this._onDidEndSendRequest.fire({ requestId, session, options });
 		}
 	}
 
@@ -946,7 +947,7 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 		}
 		// Notify listeners (e.g., telemetry) that a send is starting so they can
 		// prewarm caches whose result is consumed when `onDidSendRequest` fires.
-		this._onWillSendRequest.fire({ session, options });
+		const requestId = this._fireWillSendRequest(session, options);
 		try {
 			const chatPromise = provider.createNewChat(session.sessionId, options.query);
 			const chat = token === CancellationToken.None ? await chatPromise : await raceCancellationError(chatPromise, token);
@@ -979,7 +980,7 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 			this._onDidSendRequest.fire({ session: updatedSession, chat, isNewSession: true, isNewChat: true, options });
 			return updatedSession;
 		} finally {
-			this._onDidEndSendRequest.fire({ session, options });
+			this._onDidEndSendRequest.fire({ requestId, session, options });
 		}
 	}
 
@@ -1003,7 +1004,7 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 			return;
 		}
 
-		this._onWillSendRequest.fire({ session, options });
+		const requestId = this._fireWillSendRequest(session, options);
 		try {
 			const sendOptions = this._augmentOptionsForTroubleshoot(session, options);
 			const chatResourceKey = chat.resource.toString();
@@ -1020,7 +1021,7 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 
 			this._onDidSendRequest.fire({ session: updatedSession, chat, isNewSession: false, isNewChat: true, options });
 		} finally {
-			this._onDidEndSendRequest.fire({ session, options });
+			this._onDidEndSendRequest.fire({ requestId, session, options });
 		}
 	}
 
@@ -1045,6 +1046,12 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 			return;
 		}
 		this._onDidSendRequest.fire({ session: updatedSession, chat, isNewSession: false, isNewChat: true, options });
+	}
+
+	private _fireWillSendRequest(session: ISession, options: ISendRequestOptions): number {
+		const requestId = ++this._sendRequestIdPool;
+		this._onWillSendRequest.fire({ requestId, session, options });
+		return requestId;
 	}
 
 	// -- Session Actions --
