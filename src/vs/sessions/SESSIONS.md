@@ -397,10 +397,13 @@ before sending.
 
 Closing the card removes only its transient presentation; the side chat remains
 recoverable from Closed chats. **Open Full Chat** reopens the same chat in the
-normal chat UI. A replacement is scoped to the source chat, and asynchronous
-promotion or failure handling must not remove a newer card. The card grows to
-its content up to 60% of the source view height, then scrolls internally without
-the full-chat go-to-bottom control.
+normal chat UI. Transient state stores resource identities and resolves current
+provider facades from the catalog, so removed or replaced chats cannot leave a
+stale card. A replacement is scoped to the source chat, and asynchronous
+presentation, promotion, or failure handling must revalidate ownership after
+each await without removing a newer card. The card grows to its content up to
+60% of the source view height, then scrolls internally without the full-chat
+go-to-bottom control.
 
 ## State propagation
 

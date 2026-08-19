@@ -27,7 +27,7 @@ import { ChatToolInvocation } from '../../../../../workbench/contrib/chat/common
 import { ToolDataSource } from '../../../../../workbench/contrib/chat/common/tools/languageModelToolsService.js';
 import { ChatViewModel, IChatResponseViewModel } from '../../../../../workbench/contrib/chat/common/model/chatViewModel.js';
 import { IChat, ISession, SessionStatus } from '../../../../services/sessions/common/session.js';
-import { ITransientSideChatService, ITransientSideChatState } from '../../browser/transientSideChatService.js';
+import { IResolvedTransientSideChatState, ITransientSideChatService, ITransientSideChatState } from '../../browser/transientSideChatService.js';
 import { getTransientSideChatModelActivity, getTransientSideChatPinnedResponseHeight, getTransientSideChatPresentation, getTransientSideChatResponseHeight, getTransientSideChatStatusAnnouncement, hasTransientSideChatCompletedResponse, shouldDismissTransientSideChatFromSourceInput, shouldShowTransientSideChatProgress, TransientSideChatWidget } from '../../browser/transientSideChatWidget.js';
 
 suite('TransientSideChatWidget', () => {
@@ -46,6 +46,7 @@ suite('TransientSideChatWidget', () => {
 		chatService: IChatService;
 		transientSideChatService: ITransientSideChatService;
 		notificationService?: INotificationService;
+		onFocusInput?: () => void;
 	}): TransientSideChatWidget {
 		const instantiationService = disposables.add(new TestInstantiationService());
 		instantiationService.stub(IContextKeyService, disposables.add(new MockContextKeyService()));
@@ -73,7 +74,7 @@ suite('TransientSideChatWidget', () => {
 				hasTextFocus: () => false,
 			}),
 			inputPart: { hasActiveToolConfirmationCarousel: false },
-			focusInput: () => undefined,
+			focusInput: () => options.onFocusInput?.(),
 		};
 		return disposables.add(instantiationService.createInstance(TransientSideChatWidget, persistentContent, sourceWidget));
 	}
@@ -181,6 +182,7 @@ suite('TransientSideChatWidget', () => {
 			completed: getTransientSideChatStatusAnnouncement(SessionStatus.InProgress, SessionStatus.Completed, false, false),
 			needsInput: getTransientSideChatStatusAnnouncement(SessionStatus.InProgress, SessionStatus.NeedsInput, false, false),
 			failed: getTransientSideChatStatusAnnouncement(SessionStatus.InProgress, SessionStatus.Error, false, false),
+			failedBeforeStart: getTransientSideChatStatusAnnouncement(SessionStatus.Completed, SessionStatus.Error, false, false),
 			stillWorking: getTransientSideChatStatusAnnouncement(SessionStatus.InProgress, SessionStatus.InProgress, false, false),
 			alreadyNeedsInput: getTransientSideChatStatusAnnouncement(SessionStatus.NeedsInput, SessionStatus.NeedsInput, false, false),
 			alreadyComplete: getTransientSideChatStatusAnnouncement(SessionStatus.Completed, SessionStatus.Completed, false, false),
@@ -190,6 +192,7 @@ suite('TransientSideChatWidget', () => {
 			completed: 'Side question answered',
 			needsInput: 'Side question needs input. Open the full chat to continue.',
 			failed: 'Side question failed',
+			failedBeforeStart: 'Side question failed',
 			stillWorking: undefined,
 			alreadyNeedsInput: undefined,
 			alreadyComplete: undefined,
@@ -249,11 +252,12 @@ suite('TransientSideChatWidget', () => {
 				dispose: () => undefined,
 			});
 			(Reflect.get(widget, '_widget') as { value: ChatWidget | undefined }).value = nestedWidget;
-			const state = upcastPartial<ITransientSideChatState>({
+			const state = upcastPartial<IResolvedTransientSideChatState>({
+				sideChatResource: resources[index],
 				sideChat: upcastPartial<IChat>({ resource: resources[index] }),
 			});
 
-			(Reflect.get(widget, '_ensureSideModel') as (state: ITransientSideChatState) => void).call(widget, state);
+			(Reflect.get(widget, '_ensureSideModel') as (state: IResolvedTransientSideChatState) => void).call(widget, state);
 			failures.push(await markedFailed.p);
 		}
 
@@ -280,6 +284,70 @@ suite('TransientSideChatWidget', () => {
 		assert.deepStrictEqual(notificationService.errors, ['The side question could not be opened as a full chat.']);
 	});
 
+	test('focuses the promoted full chat input', async () => {
+		let focusCount = 0;
+		const sourceChat = upcastPartial<IChat>({ resource: URI.parse('test:///source') });
+		const widget = createWidget({
+			chatService: upcastPartial<IChatService>({}),
+			transientSideChatService: upcastPartial<ITransientSideChatService>({
+				states: constObservable([]),
+				registerHost: () => toDisposable(() => undefined),
+				removeBySideChat: () => undefined,
+				promote: async () => true,
+			}),
+			onFocusInput: () => focusCount++,
+		});
+		widget.setSource(sourceChat, upcastPartial<ISession>({ sessionId: 'session' }));
+
+		await (Reflect.get(widget, '_promote') as () => Promise<void>).call(widget);
+
+		assert.strictEqual(focusCount, 1);
+	});
+
+	test('does not replay the creation announcement after revisiting the source chat', () => {
+		const sourceChat = upcastPartial<IChat>({ resource: URI.parse('test:///source') });
+		const otherChat = upcastPartial<IChat>({ resource: URI.parse('test:///other') });
+		const sideChat = upcastPartial<IChat>({
+			resource: URI.parse('test:///side'),
+			status: constObservable(SessionStatus.Completed),
+			description: constObservable(undefined),
+		});
+		const session = upcastPartial<ISession>({ sessionId: 'session', resource: URI.parse('test:///session') });
+		const state: ITransientSideChatState = {
+			sessionResource: session.resource,
+			sourceChatResource: sourceChat.resource,
+			sideChatResource: sideChat.resource,
+			question: 'What changed?',
+			promoting: false,
+			failed: false,
+			replacedExisting: false,
+		};
+		const states = observableValue<readonly ITransientSideChatState[]>(disposables, [state]);
+		const widget = createWidget({
+			chatService: upcastPartial<IChatService>({}),
+			transientSideChatService: upcastPartial<ITransientSideChatService>({
+				states,
+				registerHost: () => toDisposable(() => undefined),
+				removeBySideChat: () => undefined,
+				resolveState: transient => ({ ...transient, session, sourceChat, sideChat }),
+			}),
+		});
+		Reflect.set(widget, '_ensureSideModel', () => undefined);
+
+		widget.setSource(sourceChat, session);
+		widget.setSource(otherChat, session);
+		const announcedWhileAway = [...(Reflect.get(widget, '_announcedSideChatResources') as Set<string>)];
+		widget.setSource(sourceChat, session);
+
+		assert.deepStrictEqual({
+			announcedWhileAway,
+			announcedAfterReturn: [...(Reflect.get(widget, '_announcedSideChatResources') as Set<string>)],
+		}, {
+			announcedWhileAway: [sideChat.resource.toString()],
+			announcedAfterReturn: [sideChat.resource.toString()],
+		});
+	});
+
 	test('dismissal leaves the source composer mounted and no residual pill', () => {
 		const instantiationService = disposables.add(new TestInstantiationService());
 		instantiationService.stub(IContextKeyService, disposables.add(new MockContextKeyService()));
@@ -297,12 +365,26 @@ suite('TransientSideChatWidget', () => {
 
 		const states = observableValue<readonly ITransientSideChatState[]>(disposables, []);
 		const removedSideChats: string[] = [];
+		const sourceChat = upcastPartial<IChat>({ resource: URI.parse('test:///source') });
+		const sideChatDescription = observableValue<MarkdownString | undefined>(disposables, undefined);
+		const sideChat = upcastPartial<IChat>({
+			resource: URI.parse('test:///side'),
+			status: constObservable(SessionStatus.Completed),
+			description: sideChatDescription,
+		});
+		const session = upcastPartial<ISession>({ sessionId: 'session', resource: URI.parse('test:///session') });
 		instantiationService.stub(ITransientSideChatService, upcastPartial<ITransientSideChatService>({
 			states,
 			registerHost: () => toDisposable(() => undefined),
+			resolveState: state => ({
+				...state,
+				session,
+				sourceChat,
+				sideChat,
+			}),
 			removeBySideChat: resource => {
 				removedSideChats.push(resource.toString());
-				if (states.get().some(state => state.sideChat.resource.toString() === resource.toString())) {
+				if (states.get().some(state => state.sideChatResource.toString() === resource.toString())) {
 					states.set([], undefined);
 				}
 			},
@@ -324,19 +406,11 @@ suite('TransientSideChatWidget', () => {
 		const widget = disposables.add(instantiationService.createInstance(TransientSideChatWidget, persistentContent, sourceWidget));
 		Reflect.set(widget, '_ensureSideModel', () => undefined);
 
-		const sourceChat = upcastPartial<IChat>({ resource: URI.parse('test:///source') });
-		const sideChatDescription = observableValue<MarkdownString | undefined>(disposables, undefined);
-		const sideChat = upcastPartial<IChat>({
-			resource: URI.parse('test:///side'),
-			status: constObservable(SessionStatus.Completed),
-			description: sideChatDescription,
-		});
-		const session = upcastPartial<ISession>({ sessionId: 'session' });
 		widget.setSource(sourceChat, session);
 		const state: ITransientSideChatState = {
-			session,
-			sourceChat,
-			sideChat,
+			sessionResource: session.resource,
+			sourceChatResource: sourceChat.resource,
+			sideChatResource: sideChat.resource,
 			question: 'What changed?',
 			promoting: false,
 			failed: false,

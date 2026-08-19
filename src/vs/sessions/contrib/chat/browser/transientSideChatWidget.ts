@@ -37,7 +37,7 @@ import type { IChatProgressResponseContent } from '../../../../workbench/contrib
 import { isResponseVM } from '../../../../workbench/contrib/chat/common/model/chatViewModel.js';
 import { IChat, ISession, isActiveSessionStatus, SessionStatus } from '../../../services/sessions/common/session.js';
 import { activeSessionViewBackground, activeSessionViewForeground, agentsPanelBackground, inactiveSessionViewBackground } from '../../../common/theme.js';
-import { ITransientSideChatService, ITransientSideChatState } from './transientSideChatService.js';
+import { IResolvedTransientSideChatState, ITransientSideChatService } from './transientSideChatService.js';
 
 interface ITransientSideChatSource {
 	readonly chat: IChat;
@@ -119,6 +119,9 @@ export function getTransientSideChatStatusAnnouncement(previousStatus: SessionSt
 	if (status === previousStatus) {
 		return undefined;
 	}
+	if (status === SessionStatus.Error) {
+		return localize('transientSideChat.failedStatus', "Side question failed");
+	}
 	if (!isActiveSessionStatus(previousStatus ?? SessionStatus.Completed)) {
 		return undefined;
 	}
@@ -127,8 +130,6 @@ export function getTransientSideChatStatusAnnouncement(previousStatus: SessionSt
 			return localize('transientSideChat.needsInputAnnouncement', "Side question needs input. Open the full chat to continue.");
 		case SessionStatus.Completed:
 			return localize('transientSideChat.answeredStatus', "Side question answered");
-		case SessionStatus.Error:
-			return localize('transientSideChat.failedStatus', "Side question failed");
 		default:
 			return undefined;
 	}
@@ -199,7 +200,7 @@ export class TransientSideChatWidget extends Disposable {
 	private readonly _closeAction: Action;
 
 	private readonly _source = observableValue<ITransientSideChatSource | undefined>(this, undefined);
-	private readonly _state: IObservable<ITransientSideChatState | undefined>;
+	private readonly _state: IObservable<IResolvedTransientSideChatState | undefined>;
 	private readonly _hostRegistration = this._register(new MutableDisposable());
 	private readonly _modelRef = this._register(new MutableDisposable<IChatModelReference>());
 	private readonly _loadCts = this._register(new MutableDisposable<CancellationTokenSource>());
@@ -208,8 +209,8 @@ export class TransientSideChatWidget extends Disposable {
 	private _hostVisible = true;
 	private _active = true;
 	private _lastLayout: { readonly height: number; readonly width: number } | undefined;
-	private _announcedSideChatResource: string | undefined;
-	private _lastSideChatStatus: SessionStatus | undefined;
+	private readonly _announcedSideChatResources = new Set<string>();
+	private readonly _lastSideChatStatuses = new Map<string, SessionStatus>();
 	private _progressVisible = false;
 	private _progressSideChatResource: string | undefined;
 	private _waitingForFinalResponse = false;
@@ -303,10 +304,19 @@ export class TransientSideChatWidget extends Disposable {
 			if (!source) {
 				return undefined;
 			}
-			const sourceResource = source.chat.resource.toString();
-			return this._transientSideChatService.states.read(reader)
-				.find(state => state.sourceChat.resource.toString() === sourceResource);
+			const state = this._transientSideChatService.states.read(reader)
+				.find(candidate => isEqual(candidate.sourceChatResource, source.chat.resource));
+			return state ? this._transientSideChatService.resolveState(state) : undefined;
 		});
+		this._register(autorun(reader => {
+			const activeSideChats = new Set(this._transientSideChatService.states.read(reader).map(state => state.sideChatResource.toString()));
+			for (const resource of this._announcedSideChatResources) {
+				if (!activeSideChats.has(resource)) {
+					this._announcedSideChatResources.delete(resource);
+					this._lastSideChatStatuses.delete(resource);
+				}
+			}
+		}));
 		this._register(autorun(reader => this._renderState(this._state.read(reader), reader)));
 		this._register(dom.addDisposableListener(this.element, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
 			if (event.key !== 'Escape') {
@@ -392,13 +402,11 @@ export class TransientSideChatWidget extends Disposable {
 		super.dispose();
 	}
 
-	private _renderState(state: ITransientSideChatState | undefined, reader: IReader): void {
+	private _renderState(state: IResolvedTransientSideChatState | undefined, reader: IReader): void {
 		const visible = !!state;
 		this.element.classList.toggle('hidden', !visible);
 		if (!state) {
 			this._card.classList.add('hidden');
-			this._announcedSideChatResource = undefined;
-			this._lastSideChatStatus = undefined;
 			this._progressSideChatResource = undefined;
 			this._waitingForFinalResponse = false;
 			this._chatActivity = '';
@@ -419,19 +427,19 @@ export class TransientSideChatWidget extends Disposable {
 		const activity = state.sideChat.description.read(reader);
 		this._chatActivity = (activity && renderAsPlaintext(activity).trim()) || '';
 		this._updateProgressLabel();
-		const sideChatResource = state.sideChat.resource.toString();
+		const sideChatResource = state.sideChatResource.toString();
 		if (this._progressSideChatResource !== sideChatResource) {
 			this._progressSideChatResource = sideChatResource;
 			this._waitingForFinalResponse = true;
 			this._fixedResponseHeight = undefined;
 		}
-		const isNewSideChat = sideChatResource !== this._announcedSideChatResource;
-		const statusAnnouncement = getTransientSideChatStatusAnnouncement(this._lastSideChatStatus, status, isNewSideChat, state.replacedExisting);
+		const isNewSideChat = !this._announcedSideChatResources.has(sideChatResource);
+		const statusAnnouncement = getTransientSideChatStatusAnnouncement(this._lastSideChatStatuses.get(sideChatResource), status, isNewSideChat, state.replacedExisting);
 		if (this._hostVisible && this._active && statusAnnouncement) {
 			announceStatus(statusAnnouncement);
 		}
-		this._announcedSideChatResource = sideChatResource;
-		this._lastSideChatStatus = status;
+		this._announcedSideChatResources.add(sideChatResource);
+		this._lastSideChatStatuses.set(sideChatResource, status);
 
 		const presentation = getTransientSideChatPresentation(status);
 		this._statusText.textContent = presentation.statusLabel;
@@ -448,7 +456,7 @@ export class TransientSideChatWidget extends Disposable {
 		}
 	}
 
-	private _ensureSideModel(state: ITransientSideChatState): void {
+	private _ensureSideModel(state: IResolvedTransientSideChatState): void {
 		const widget = this._ensureWidget();
 		const resource = state.sideChat.resource;
 		if (isEqual(this._currentSideChatResource, resource)) {
@@ -605,8 +613,10 @@ export class TransientSideChatWidget extends Disposable {
 			return;
 		}
 		try {
-			await this._transientSideChatService.promote(source.chat.resource);
-			announceStatus(localize('transientSideChat.promotedStatus', "Opened side question as a full chat"));
+			if (await this._transientSideChatService.promote(source.chat.resource)) {
+				this._mainWidget.focusInput();
+				announceStatus(localize('transientSideChat.promotedStatus', "Opened side question as a full chat"));
+			}
 		} catch (error) {
 			this._logService.error('[TransientSideChatWidget] Failed to open full chat', error);
 			const message = localize('transientSideChat.promoteFailed', "The side question could not be opened as a full chat.");
