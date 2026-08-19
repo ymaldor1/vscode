@@ -26,7 +26,6 @@ export interface IPreparedSideChat {
 export interface ISideChatOrchestrationService {
 	readonly _serviceBrand: undefined;
 	prepare(session: ISession, sourceChat: IChat, sideChat: IChat, question: string): Promise<IPreparedSideChat>;
-	createAndSend(session: ISession, sourceChat: IChat, turnId: string, requestOptions: ISendRequestOptions, selection?: ISideChatSelection): Promise<IChat>;
 	createAndPresent(session: ISession, sourceChat: IChat, turnId: string, question: string, selection?: ISideChatSelection): Promise<IPreparedSideChat>;
 }
 
@@ -39,12 +38,6 @@ export class SideChatOrchestrationService implements ISideChatOrchestrationServi
 		@ISessionsPartService private readonly sessionsPartService: ISessionsPartService,
 		@ITransientSideChatService private readonly transientSideChatService: ITransientSideChatService,
 	) { }
-
-	async createAndSend(session: ISession, sourceChat: IChat, turnId: string, requestOptions: ISendRequestOptions, selection?: ISideChatSelection): Promise<IChat> {
-		const prepared = await this.createAndPresent(session, sourceChat, turnId, requestOptions.query, selection);
-		await prepared.send(requestOptions);
-		return prepared.sideChat;
-	}
 
 	async createAndPresent(session: ISession, sourceChat: IChat, turnId: string, question: string, selection?: ISideChatSelection): Promise<IPreparedSideChat> {
 		const sideChat = await this.sessionsManagementService.createSideChatInSession(session, sourceChat.resource, turnId, selection);

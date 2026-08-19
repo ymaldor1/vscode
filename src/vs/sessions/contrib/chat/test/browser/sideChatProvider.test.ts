@@ -17,7 +17,7 @@ import { TestInstantiationService } from '../../../../../platform/instantiation/
 import { IUriIdentityService } from '../../../../../platform/uriIdentity/common/uriIdentity.js';
 import { ChatTreeItem, IChatWidget, IChatWidgetService, IChatWidgetViewModelChangeEvent } from '../../../../../workbench/contrib/chat/browser/chat.js';
 import { IChatService } from '../../../../../workbench/contrib/chat/common/chatService/chatService.js';
-import { IChatSideChatProvider, IChatSideChatService } from '../../../../../workbench/contrib/chat/common/chatSideChatService.js';
+import { ChatSideChatSendResultKind, IChatSideChatProvider, IChatSideChatService } from '../../../../../workbench/contrib/chat/common/chatSideChatService.js';
 import { IChatModel, IChatRequestModel } from '../../../../../workbench/contrib/chat/common/model/chatModel.js';
 import { IChatRequestViewModel, IChatViewModel } from '../../../../../workbench/contrib/chat/common/model/chatViewModel.js';
 import { IWorkbenchEnvironmentService } from '../../../../../workbench/services/environment/common/environmentService.js';
@@ -47,6 +47,7 @@ suite('SessionsSideChatProviderContribution', () => {
 		widgetFactory?: (callOrder: string[]) => IChatWidget;
 		onOpenChat?: (callOrder: string[]) => void;
 		presentTransiently?: boolean;
+		sendError?: Error;
 	} = {}) {
 		const store = disposables.add(new DisposableStore());
 		const instantiationService = store.add(new TestInstantiationService());
@@ -89,6 +90,9 @@ suite('SessionsSideChatProviderContribution', () => {
 			sendRequest: async (_session, chat, requestOptions) => {
 				callOrder.push(`send:${chat.resource.toString()}:${requestOptions.query}`);
 				sendOptions.push(requestOptions);
+				if (options.sendError) {
+					throw options.sendError;
+				}
 			},
 		}));
 		instantiationService.stub(ISessionsService, upcastPartial<ISessionsService>({
@@ -108,6 +112,7 @@ suite('SessionsSideChatProviderContribution', () => {
 				callOrder.push(`show:${source.resource.toString()}:${target.resource.toString()}:${question}`);
 				return options.presentTransiently ?? false;
 			},
+			markFailed: resource => callOrder.push(`failed:${resource.toString()}`),
 		}));
 		instantiationService.stub(ISideChatOrchestrationService, instantiationService.createInstance(SideChatOrchestrationService));
 		instantiationService.stub(IChatWidgetService, upcastPartial<IChatWidgetService>({
@@ -148,6 +153,20 @@ suite('SessionsSideChatProviderContribution', () => {
 			`send:${sideChat.resource.toString()}:what about this?`,
 		]);
 		assert.strictEqual(sendOptions[0].preserveActiveChat, true);
+	});
+
+	test('returns a handled failure when the transient card presents a send error', async () => {
+		const { provider } = setup({ presentTransiently: true, sendError: new Error('send failed') });
+
+		const result = await provider()!.askInSideChat(sourceChat.resource, 'what about this?');
+
+		assert.deepStrictEqual({
+			kind: result.kind,
+			error: result.kind === ChatSideChatSendResultKind.FailedAndPresented && result.error instanceof Error ? result.error.message : undefined,
+		}, {
+			kind: ChatSideChatSendResultKind.FailedAndPresented,
+			error: 'send failed',
+		});
 	});
 
 	test('reports capability only for conversations that can actually branch', () => {

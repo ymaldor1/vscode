@@ -118,6 +118,7 @@ suite('ResponseSelectionSideChatController', () => {
 			focusNode: activeRange.endContainer,
 			rangeCount: 1,
 			getRangeAt: () => activeRange,
+			removeAllRanges: () => { selectionText = ''; },
 		});
 		store.add(toDisposable(() => { mutableWindow.getSelection = originalGetSelection; }));
 
@@ -183,6 +184,7 @@ suite('ResponseSelectionSideChatController', () => {
 		}));
 		instantiationService.stub(ITransientSideChatService, upcastPartial<ITransientSideChatService>({
 			show: async () => options?.presentTransiently ?? false,
+			markFailed: resource => callOrder.push(`failed:${resource.toString()}`),
 		}));
 		instantiationService.stub(ISideChatOrchestrationService, instantiationService.createInstance(SideChatOrchestrationService));
 		instantiationService.stub(INotificationService, notificationService);
@@ -525,6 +527,7 @@ suite('ResponseSelectionSideChatController', () => {
 
 		submitViaClick(controller, 'what does this mean?');
 		await sendStarted.p;
+		await new Promise(resolve => setTimeout(resolve, 0));
 
 		assert.deepStrictEqual({
 			visible: inputDomNode(controller).style.display !== 'none',
@@ -537,6 +540,32 @@ suite('ResponseSelectionSideChatController', () => {
 		});
 
 		sendCompleted.complete();
+	});
+
+	test('uses the transient card as the only send-failure surface', async () => {
+		const sendStarted = new DeferredPromise<void>();
+		const { controller, setSelection, notificationService, callOrder } = setup({
+			presentTransiently: true,
+			sendRequest: async () => {
+				sendStarted.complete();
+				throw new Error('send failed');
+			},
+		});
+		setSelection('hello world');
+
+		submitViaClick(controller, 'what does this mean?');
+		await sendStarted.p;
+		await new Promise(resolve => setTimeout(resolve, 0));
+
+		assert.deepStrictEqual({
+			visible: inputDomNode(controller).style.display !== 'none',
+			notifications: notificationService.notifications,
+			failed: callOrder.filter(call => call.startsWith('failed:')),
+		}, {
+			visible: false,
+			notifications: [],
+			failed: [`failed:${URI.parse('test:///chat/side').toString()}`],
+		});
 	});
 
 	test('prevents duplicate submission (click and Enter) while a request is pending', async () => {

@@ -14,12 +14,12 @@ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase 
 import { IChatWidgetService } from '../../../../workbench/contrib/chat/browser/chat.js';
 import { isRequestVM } from '../../../../workbench/contrib/chat/common/model/chatViewModel.js';
 import { IChatService } from '../../../../workbench/contrib/chat/common/chatService/chatService.js';
-import { IChatSideChatOrigin, IChatSideChatProvider, IChatSideChatSelection, IChatSideChatService } from '../../../../workbench/contrib/chat/common/chatSideChatService.js';
+import { ChatSideChatSendResult, ChatSideChatSendResultKind, IChatSideChatOrigin, IChatSideChatProvider, IChatSideChatSelection, IChatSideChatService } from '../../../../workbench/contrib/chat/common/chatSideChatService.js';
 import { IWorkbenchEnvironmentService } from '../../../../workbench/services/environment/common/environmentService.js';
 import { ISessionsService } from '../../../services/sessions/browser/sessionsService.js';
 import { ChatOriginKind, IChat, ISession, SessionStatus } from '../../../services/sessions/common/session.js';
 import { ISessionsManagementService } from '../../../services/sessions/common/sessionsManagement.js';
-import { ISideChatOrchestrationService } from './sideChatOrchestration.js';
+import { ISideChatOrchestrationService, SideChatPresentation } from './sideChatOrchestration.js';
 
 const SIDE_CHAT_SOURCE_REVEAL_TIMEOUT = 2_000;
 
@@ -61,13 +61,22 @@ export class SessionsSideChatProviderContribution extends Disposable implements 
 		return !!this._resolveSource(sessionResource);
 	}
 
-	async askInSideChat(sessionResource: URI, query: string, selection?: IChatSideChatSelection): Promise<void> {
+	async askInSideChat(sessionResource: URI, query: string, selection?: IChatSideChatSelection): Promise<ChatSideChatSendResult> {
 		const source = this._resolveSource(sessionResource);
 		if (!source) {
 			throw new Error(`Side chats are not supported for ${sessionResource.toString()}`);
 		}
 		const { session, chat, turnId } = source;
-		await this.sideChatOrchestrationService.createAndSend(session, chat, turnId, { query }, selection);
+		const prepared = await this.sideChatOrchestrationService.createAndPresent(session, chat, turnId, query, selection);
+		try {
+			await prepared.send({ query });
+			return { kind: ChatSideChatSendResultKind.Sent };
+		} catch (error) {
+			if (prepared.presentation === SideChatPresentation.Transient) {
+				return { kind: ChatSideChatSendResultKind.FailedAndPresented, error };
+			}
+			throw error;
+		}
 	}
 
 	/** Observes the source metadata for a side chat. */

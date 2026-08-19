@@ -404,6 +404,8 @@ provider facades reactively from `session.chats`, so removed or replaced chats
 cannot leave a stale card. A replacement is scoped to the source chat, and
 asynchronous presentation, promotion, or failure handling must revalidate a
 monotonic ownership token after each await without removing a newer card.
+Transient send failures are reported by the card; full-chat failures propagate
+to their caller.
 The card grows to its content up to 60% of the source view height, then scrolls
 internally without the full-chat go-to-bottom control. Escape dismissal is a
 scoped keybinding that yields to active suggestions, confirmations, elicitation,

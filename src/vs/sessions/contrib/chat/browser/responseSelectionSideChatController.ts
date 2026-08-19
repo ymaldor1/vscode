@@ -409,10 +409,10 @@ export class ResponseSelectionSideChatController extends Disposable {
 			if (this._generation !== generation) {
 				return;
 			}
-			this._notificationService.error(localize('sessions.selectionSideChat.createFailed', "The side chat could not be created."));
 			if (presentedTransiently) {
 				return;
 			}
+			this._notificationService.error(localize('sessions.selectionSideChat.createFailed', "The side chat could not be created."));
 			this._input.setBusy(false);
 			this._input.inputElement.value = query;
 			this._input.autoSize();
@@ -422,6 +422,7 @@ export class ResponseSelectionSideChatController extends Disposable {
 	}
 
 	private _dismissAfterTransientPresentation(): void {
+		dom.getWindow(this._widget.domNode).getSelection()?.removeAllRanges();
 		this._input.setBusy(false);
 		this._dismiss();
 		this._autoScrollHold.clear();
