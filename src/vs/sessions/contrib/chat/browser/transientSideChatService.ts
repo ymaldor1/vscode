@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
-import { IObservable, observableValue } from '../../../../base/common/observable.js';
+import { autorun, IObservable, IReader, observableSignalFromEvent, observableValue } from '../../../../base/common/observable.js';
 import { isEqual } from '../../../../base/common/resources.js';
 import { ResourceMap } from '../../../../base/common/map.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -39,7 +39,7 @@ export interface ITransientSideChatService {
 	readonly states: IObservable<readonly ITransientSideChatState[]>;
 	registerHost(sourceChat: URI): IDisposable;
 	show(session: ISession, sourceChat: IChat, sideChat: IChat, question: string): Promise<boolean>;
-	resolveState(state: ITransientSideChatState): IResolvedTransientSideChatState | undefined;
+	resolveState(state: ITransientSideChatState, reader?: IReader): IResolvedTransientSideChatState | undefined;
 	promote(sourceChat: URI): Promise<boolean>;
 	dismiss(sourceChat: URI): void;
 	markFailed(sideChat: URI): void;
@@ -53,6 +53,9 @@ export class TransientSideChatService extends Disposable implements ITransientSi
 	readonly states: IObservable<readonly ITransientSideChatState[]> = this._states;
 
 	private readonly _hosts = new ResourceMap<Set<object>>();
+	private readonly _presentationIds = new ResourceMap<number>();
+	private readonly _catalogChanged: IObservable<void>;
+	private _presentationIdPool = 0;
 
 	constructor(
 		@ISessionsService private readonly sessionsService: ISessionsService,
@@ -60,13 +63,13 @@ export class TransientSideChatService extends Disposable implements ITransientSi
 		@IConfigurationService private readonly configurationService: IConfigurationService,
 	) {
 		super();
+		this._catalogChanged = observableSignalFromEvent(this, sessionsManagementService.onDidChangeSessions);
 		this._register(sessionsManagementService.onDidDeleteSession(session => {
 			this._removeWhere(state => isEqual(state.sessionResource, session.resource));
 		}));
 		this._register(sessionsManagementService.onDidDeleteChat(({ chatResource }) => {
 			this._removeWhere(state => isEqual(state.sourceChatResource, chatResource) || isEqual(state.sideChatResource, chatResource));
 		}));
-		this._register(sessionsManagementService.onDidChangeSessions(() => this._reconcileStates()));
 		this._register(sessionsManagementService.onDidReplaceSession(({ from, to }) => {
 			const states = this._states.get();
 			let changed = false;
@@ -79,7 +82,13 @@ export class TransientSideChatService extends Disposable implements ITransientSi
 			});
 			if (changed) {
 				this._states.set(next, undefined);
-				this._reconcileStates();
+			}
+		}));
+		this._register(autorun(reader => {
+			const states = this._states.read(reader);
+			const next = states.filter(state => this.resolveState(state, reader) !== undefined);
+			if (next.length !== states.length) {
+				this._states.set(next, undefined);
 			}
 		}));
 	}
@@ -109,9 +118,12 @@ export class TransientSideChatService extends Disposable implements ITransientSi
 			return false;
 		}
 
-		const replacedExisting = this._getState(sourceChat.resource) !== undefined;
+		const presentationId = ++this._presentationIdPool;
+		this._presentationIds.set(sourceChat.resource, presentationId);
 		await this.sessionsService.closeChat(session, sideChat, { skipHistory: true });
-		if (!this._isEnabled() || !this._hasHost(sourceChat.resource)) {
+		if (this._presentationIds.get(sourceChat.resource) !== presentationId
+			|| !this._isEnabled()
+			|| !this._hasHost(sourceChat.resource)) {
 			return false;
 		}
 		const liveSession = this.sessionsManagementService.getSession(session.resource);
@@ -128,7 +140,7 @@ export class TransientSideChatService extends Disposable implements ITransientSi
 			question,
 			promoting: false,
 			failed: false,
-			replacedExisting,
+			replacedExisting: this._getState(sourceChat.resource) !== undefined,
 		});
 		return true;
 	}
@@ -137,12 +149,15 @@ export class TransientSideChatService extends Disposable implements ITransientSi
 		return this.configurationService.getValue<boolean>(AGENT_SESSIONS_TRANSIENT_SIDE_CHAT_SETTING) === true;
 	}
 
-	resolveState(state: ITransientSideChatState): IResolvedTransientSideChatState | undefined {
+	resolveState(state: ITransientSideChatState, reader?: IReader): IResolvedTransientSideChatState | undefined {
+		if (reader) {
+			this._catalogChanged.read(reader);
+		}
 		const session = this.sessionsManagementService.getSession(state.sessionResource);
 		if (!session) {
 			return undefined;
 		}
-		const chats = session.chats.get();
+		const chats = reader ? session.chats.read(reader) : session.chats.get();
 		const sourceChat = chats.find(chat => isEqual(chat.resource, state.sourceChatResource));
 		const sideChat = chats.find(chat => isEqual(chat.resource, state.sideChatResource));
 		return sourceChat && sideChat ? { ...state, session, sourceChat, sideChat } : undefined;
@@ -235,9 +250,4 @@ export class TransientSideChatService extends Disposable implements ITransientSi
 		return activeSession?.sessionId === session.sessionId && isEqual(activeSession.activeChat.get().resource, chatResource);
 	}
 
-	private _reconcileStates(): void {
-		const states = this._states.get();
-		const next = states.filter(state => this.resolveState(state) !== undefined);
-		this._states.set(next, undefined);
-	}
 }

@@ -31,7 +31,7 @@ suite('TransientSideChatService', () => {
 
 	function setup(options: {
 		readonly onOpenChat?: () => Promise<void>;
-		readonly onCloseChat?: () => Promise<void>;
+		readonly onCloseChat?: (chat: IChat) => Promise<void>;
 		readonly enabled?: boolean;
 		readonly openChatSucceeds?: boolean;
 	} = {}) {
@@ -47,7 +47,7 @@ suite('TransientSideChatService', () => {
 			activeSession: constObservable(activeSession),
 			closeChat: async (_session, chat, closeOptions) => {
 				calls.push(`close:${chat.resource.toString()}:${closeOptions?.skipHistory}`);
-				await options.onCloseChat?.();
+				await options.onCloseChat?.(chat);
 			},
 			openChat: async (_session, chatResource) => {
 				calls.push(`open:${chatResource.toString()}`);
@@ -71,9 +71,7 @@ suite('TransientSideChatService', () => {
 			service: disposables.add(new TransientSideChatService(sessionsService, managementService, configurationService)),
 			calls,
 			didDeleteChat,
-			didChangeSessions,
 			chats,
-			liveSession,
 		};
 	}
 
@@ -127,6 +125,42 @@ suite('TransientSideChatService', () => {
 			states: [sideChat.resource.toString()],
 		});
 		firstHost.dispose();
+	});
+
+	test('an older presentation cannot overwrite a newer card', async () => {
+		const firstClose = new DeferredPromise<void>();
+		const secondClose = new DeferredPromise<void>();
+		const replacement = upcastPartial<IChat>({ resource: URI.parse('test:///chat/replacement') });
+		const { service, chats } = setup({
+			onCloseChat: chat => chat.resource.toString() === sideChat.resource.toString() ? firstClose.p : secondClose.p,
+		});
+		chats.set([sourceChat, sideChat, replacement], undefined);
+		disposables.add(service.registerHost(sourceChat.resource));
+
+		const firstShowing = service.show(session, sourceChat, sideChat, 'first');
+		const secondShowing = service.show(session, sourceChat, replacement, 'second');
+		secondClose.complete();
+		const secondShown = await secondShowing;
+		firstClose.complete();
+		const firstShown = await firstShowing;
+
+		assert.deepStrictEqual({
+			firstShown,
+			secondShown,
+			state: service.states.get().map(state => ({
+				sideChat: state.sideChatResource.toString(),
+				question: state.question,
+				replacedExisting: state.replacedExisting,
+			})),
+		}, {
+			firstShown: false,
+			secondShown: true,
+			state: [{
+				sideChat: replacement.resource.toString(),
+				question: 'second',
+				replacedExisting: false,
+			}],
+		});
 	});
 
 	test('falls back to full-chat presentation when the experiment-driven setting is disabled', async () => {
@@ -199,12 +233,11 @@ suite('TransientSideChatService', () => {
 	});
 
 	test('drops resource state when the provider catalog no longer contains the side chat', async () => {
-		const { service, chats, didChangeSessions, liveSession } = setup();
+		const { service, chats } = setup();
 		disposables.add(service.registerHost(sourceChat.resource));
 		await service.show(session, sourceChat, sideChat, 'question');
 
 		chats.set([sourceChat], undefined);
-		didChangeSessions.fire({ added: [], removed: [], changed: [liveSession] });
 
 		assert.deepStrictEqual(service.states.get(), []);
 	});

@@ -1926,7 +1926,11 @@ export class ChatWidget extends Disposable implements IChatWidget {
 		// Re-applied in `createInput` so a rebuilt input part keeps the correct visibility.
 		this._applyInputVisibility();
 		if (changed && this.bodyDimension) {
-			this._layoutListForInputHeight();
+			if (visible) {
+				this.layout(this.bodyDimension.height, this.bodyDimension.width);
+			} else {
+				this._layoutListForInputHeight();
+			}
 		}
 	}
 

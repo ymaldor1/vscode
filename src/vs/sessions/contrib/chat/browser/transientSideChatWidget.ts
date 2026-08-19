@@ -37,7 +37,7 @@ import { ChatMcpServersStarting, IChatModelReference, IChatService, IChatToolInv
 import { ChatContextKeys } from '../../../../workbench/contrib/chat/common/actions/chatContextKeys.js';
 import { ChatAgentLocation } from '../../../../workbench/contrib/chat/common/constants.js';
 import type { IChatProgressResponseContent } from '../../../../workbench/contrib/chat/common/model/chatModel.js';
-import { isResponseVM } from '../../../../workbench/contrib/chat/common/model/chatViewModel.js';
+import { isResponseVM, type IChatResponseViewModel } from '../../../../workbench/contrib/chat/common/model/chatViewModel.js';
 import { IChat, ISession, isActiveSessionStatus, SessionStatus } from '../../../services/sessions/common/session.js';
 import { activeSessionViewBackground, activeSessionViewForeground, agentsPanelBackground, inactiveSessionViewBackground } from '../../../common/theme.js';
 import { IsSessionsWindowContext } from '../../../../workbench/common/contextkeys.js';
@@ -64,6 +64,10 @@ export function getTransientSideChatResponseHeight(viewHeight: number, contentHe
 	const maxHeight = Math.max(minimumHeight, Math.floor(viewHeight * SIDE_QUESTION_MAX_HEIGHT_RATIO) - Math.ceil(cardChromeHeight));
 	const desiredHeight = Math.max(minimumHeight, Math.ceil(contentHeight));
 	return Math.min(maxHeight, desiredHeight);
+}
+
+export function getTransientSideChatResponseWidth(viewWidth: number, measuredWidth: number): number {
+	return measuredWidth || Math.max(0, Math.min(viewWidth, CHAT_CONTENT_MAX_WIDTH) - CHAT_INPUT_HORIZONTAL_INSET);
 }
 
 export function getTransientSideChatPinnedResponseHeight(renderedHeight: number, viewportHeight: number, layoutHeight?: number): number | undefined {
@@ -103,12 +107,12 @@ export function getTransientSideChatModelActivity(content: readonly IChatProgres
 	return undefined;
 }
 
-export function hasTransientSideChatCompletedResponse(widget: ChatWidget | undefined, sideChatResource: URI): boolean {
+export function getTransientSideChatResponse(widget: ChatWidget | undefined, sideChatResource: URI): IChatResponseViewModel | undefined {
 	const viewModel = widget?.viewModel;
 	if (!viewModel || !isEqual(viewModel.sessionResource, sideChatResource)) {
-		return false;
+		return undefined;
 	}
-	return viewModel.getItems().findLast(isResponseVM)?.isComplete === true;
+	return viewModel.getItems().findLast(isResponseVM);
 }
 
 export function getTransientSideChatStatusAnnouncement(previousStatus: SessionStatus | undefined, status: SessionStatus, isNewSideChat: boolean, replacedExisting: boolean): string | undefined {
@@ -345,7 +349,7 @@ export class TransientSideChatWidget extends Disposable {
 			}
 			const state = this._transientSideChatService.states.read(reader)
 				.find(candidate => isEqual(candidate.sourceChatResource, source.chat.resource));
-			return state ? this._transientSideChatService.resolveState(state) : undefined;
+			return state ? this._transientSideChatService.resolveState(state, reader) : undefined;
 		});
 		this.hasContent = derived(this, reader => this._state.read(reader) !== undefined);
 		this._register(autorun(reader => {
@@ -385,6 +389,11 @@ export class TransientSideChatWidget extends Disposable {
 	setVisible(visible: boolean): void {
 		this._hostVisible = visible;
 		this._syncWidgetVisibility();
+		if (visible) {
+			this._cardChromeHeight = undefined;
+			this._widgetWidth = undefined;
+			this._scheduleWidgetRefresh();
+		}
 	}
 
 	layout(height: number, width: number): void {
@@ -549,10 +558,7 @@ export class TransientSideChatWidget extends Disposable {
 			return;
 		}
 		const currentStatus = status ?? (state.failed ? SessionStatus.Error : state.sideChat.status.get());
-		const viewModel = this._widget.value?.viewModel;
-		const response = viewModel && isEqual(viewModel.sessionResource, state.sideChatResource)
-			? viewModel.getItems().findLast(isResponseVM)
-			: undefined;
+		const response = getTransientSideChatResponse(this._widget.value, state.sideChatResource);
 		if (response?.isComplete) {
 			this._waitingForFinalResponse = false;
 		}
@@ -617,7 +623,7 @@ export class TransientSideChatWidget extends Disposable {
 			return;
 		}
 		this._cardChromeHeight = this._header.offsetHeight;
-		this._widgetWidth = this._widgetHost.clientWidth || Math.max(0, Math.min(this._lastLayout.width - CHAT_INPUT_HORIZONTAL_INSET, CHAT_CONTENT_MAX_WIDTH));
+		this._widgetWidth = getTransientSideChatResponseWidth(this._lastLayout.width, this._widgetHost.clientWidth);
 		if (this._progressVisible) {
 			this._minimumResponseHeight = Math.max(MIN_RESPONSE_VIEWPORT_HEIGHT, this._progress.offsetHeight);
 		}

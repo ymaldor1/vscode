@@ -29,7 +29,7 @@ import { ChatViewModel, IChatResponseViewModel } from '../../../../../workbench/
 import { TransientSideChatFocusedContext, TransientSideChatSourceContext } from '../../../../common/contextkeys.js';
 import { IChat, ISession, SessionStatus } from '../../../../services/sessions/common/session.js';
 import { IResolvedTransientSideChatState, ITransientSideChatService, ITransientSideChatState } from '../../browser/transientSideChatService.js';
-import { CloseTransientSideChatAction, getTransientSideChatModelActivity, getTransientSideChatPinnedResponseHeight, getTransientSideChatPresentation, getTransientSideChatResponseHeight, getTransientSideChatStatusAnnouncement, hasTransientSideChatCompletedResponse, shouldShowTransientSideChatProgress, TransientSideChatWidget } from '../../browser/transientSideChatWidget.js';
+import { CloseTransientSideChatAction, getTransientSideChatModelActivity, getTransientSideChatPinnedResponseHeight, getTransientSideChatPresentation, getTransientSideChatResponse, getTransientSideChatResponseHeight, getTransientSideChatResponseWidth, getTransientSideChatStatusAnnouncement, shouldShowTransientSideChatProgress, TransientSideChatWidget } from '../../browser/transientSideChatWidget.js';
 
 suite('TransientSideChatWidget', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
@@ -108,6 +108,9 @@ suite('TransientSideChatWidget', () => {
 			renderedHeightWins: getTransientSideChatPinnedResponseHeight(173, 77),
 			viewportFallback: getTransientSideChatPinnedResponseHeight(0, 77),
 			layoutHeightWins: getTransientSideChatPinnedResponseHeight(173, 77, 172),
+			measuredWidth: getTransientSideChatResponseWidth(1200, 800),
+			wideFallbackWidth: getTransientSideChatResponseWidth(1200, 0),
+			narrowFallbackWidth: getTransientSideChatResponseWidth(800, 0),
 		}, {
 			shortAnswer: 28,
 			tallAnswer: 550,
@@ -117,6 +120,9 @@ suite('TransientSideChatWidget', () => {
 			renderedHeightWins: 173,
 			viewportFallback: 77,
 			layoutHeightWins: 172,
+			measuredWidth: 800,
+			wideFallbackWidth: 886,
+			narrowFallbackWidth: 736,
 		});
 	});
 
@@ -148,11 +154,11 @@ suite('TransientSideChatWidget', () => {
 		});
 
 		assert.deepStrictEqual({
-			matching: hasTransientSideChatCompletedResponse(widget, resource),
-			stale: hasTransientSideChatCompletedResponse(widget, URI.parse('test:///other')),
+			matching: getTransientSideChatResponse(widget, resource)?.isComplete,
+			stale: getTransientSideChatResponse(widget, URI.parse('test:///other'))?.isComplete,
 		}, {
 			matching: true,
-			stale: false,
+			stale: undefined,
 		});
 	});
 
