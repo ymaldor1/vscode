@@ -405,7 +405,8 @@ stale card. A replacement is scoped to the source chat, and asynchronous
 presentation, promotion, or failure handling must revalidate ownership after
 each await without removing a newer card. The card grows to its content up to
 60% of the source view height, then scrolls internally without the full-chat
-go-to-bottom control.
+go-to-bottom control. Escape dismissal is a scoped keybinding that yields to
+active suggestions, confirmations, elicitation, hovers, editing, and dictation.
 
 ## State propagation
 

@@ -19,7 +19,7 @@ import { IsSessionsWindowContext } from '../../../../workbench/common/contextkey
 import { ISessionsManagementService } from '../../../services/sessions/common/sessionsManagement.js';
 import { SessionIsArchivedContext, SessionIsCreatedContext, SessionSupportsSideChatContext } from '../../../common/contextkeys.js';
 import { SessionStatus } from '../../../services/sessions/common/session.js';
-import { ISideChatOrchestrationService } from './sideChatOrchestration.js';
+import { ISideChatOrchestrationService, SideChatPresentation } from './sideChatOrchestration.js';
 
 
 export class BtwSlashCommandContribution extends Disposable implements IWorkbenchContribution {
@@ -90,11 +90,16 @@ export class BtwSlashCommandContribution extends Disposable implements IWorkbenc
 				return;
 			}
 
+			let presentation = SideChatPresentation.Full;
 			try {
-				await sideChatOrchestrationService.presentAndSend(session, chat, sideChat, { query: remainder, attachedContext: options?.attachedContext });
+				const prepared = await sideChatOrchestrationService.prepare(session, chat, sideChat, remainder);
+				presentation = prepared.presentation;
+				await prepared.send({ query: remainder, attachedContext: options?.attachedContext });
 			} catch (err) {
 				logService.error('[btw] Failed to send side chat request', err);
-				notificationService.error(localize('btw.sendFailed', "The side question could not be answered."));
+				if (presentation === SideChatPresentation.Full) {
+					notificationService.error(localize('btw.sendFailed', "The side question could not be answered."));
+				}
 			}
 		}));
 	}

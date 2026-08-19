@@ -49,6 +49,7 @@ import { SessionsChatResponseFileChangesService } from './sessionTurnChanges.js'
 import { IChatResponseFileChangesService } from '../../../../workbench/contrib/chat/browser/chatResponseFileChangesService.js';
 import { AGENT_SESSIONS_TRANSIENT_SIDE_CHAT_SETTING, ITransientSideChatService, TransientSideChatService } from './transientSideChatService.js';
 import { ISideChatOrchestrationService, SideChatOrchestrationService } from './sideChatOrchestration.js';
+import { CloseTransientSideChatAction } from './transientSideChatWidget.js';
 
 
 class NewChatInSessionsWindowAction extends Action2 {
@@ -115,6 +116,7 @@ registerAction2(NewChatInSessionsWindowAction);
 
 // register actions
 registerAction2(BranchChatSessionAction);
+registerAction2(CloseTransientSideChatAction);
 
 // register workbench contributions
 registerWorkbenchContribution2(RunScriptContribution.ID, RunScriptContribution, WorkbenchPhase.AfterRestored);

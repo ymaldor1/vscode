@@ -41,6 +41,7 @@ export interface ITransientSideChatService {
 	show(session: ISession, sourceChat: IChat, sideChat: IChat, question: string): Promise<boolean>;
 	resolveState(state: ITransientSideChatState): IResolvedTransientSideChatState | undefined;
 	promote(sourceChat: URI): Promise<boolean>;
+	dismiss(sourceChat: URI): void;
 	markFailed(sideChat: URI): void;
 	removeBySideChat(sideChat: URI): void;
 }
@@ -152,6 +153,7 @@ export class TransientSideChatService extends Disposable implements ITransientSi
 		if (!state || state.promoting) {
 			return false;
 		}
+
 		const resolved = this.resolveState(state);
 		if (!resolved) {
 			this._remove(sourceChat);
@@ -176,6 +178,10 @@ export class TransientSideChatService extends Disposable implements ITransientSi
 			}
 			throw error;
 		}
+	}
+
+	dismiss(sourceChat: URI): void {
+		this._remove(sourceChat);
 	}
 
 	markFailed(sideChat: URI): void {

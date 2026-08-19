@@ -10,18 +10,21 @@ import { Action } from '../../../../base/common/actions.js';
 import { ActionBar } from '../../../../base/browser/ui/actionbar/actionbar.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
-import { Disposable, DisposableStore, IDisposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
+import { KeyCode } from '../../../../base/common/keyCodes.js';
+import { Disposable, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { autorun, derived, IObservable, IReader, observableValue } from '../../../../base/common/observable.js';
 import { isEqual } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
 import { status as announceStatus } from '../../../../base/browser/ui/aria/aria.js';
-import { ICodeEditor } from '../../../../editor/browser/editorBrowser.js';
+import { Action2 } from '../../../../platform/actions/common/actions.js';
 import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
-import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
-import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { Context as SuggestContext } from '../../../../editor/contrib/suggest/browser/suggest.js';
+import { ContextKeyExpr, IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { ServiceCollection } from '../../../../platform/instantiation/common/serviceCollection.js';
+import { KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
@@ -37,6 +40,8 @@ import type { IChatProgressResponseContent } from '../../../../workbench/contrib
 import { isResponseVM } from '../../../../workbench/contrib/chat/common/model/chatViewModel.js';
 import { IChat, ISession, isActiveSessionStatus, SessionStatus } from '../../../services/sessions/common/session.js';
 import { activeSessionViewBackground, activeSessionViewForeground, agentsPanelBackground, inactiveSessionViewBackground } from '../../../common/theme.js';
+import { IsSessionsWindowContext } from '../../../../workbench/common/contextkeys.js';
+import { TransientSideChatDismissibleContext, TransientSideChatFocusedContext, TransientSideChatSourceContext } from '../../../common/contextkeys.js';
 import { IResolvedTransientSideChatState, ITransientSideChatService } from './transientSideChatService.js';
 
 interface ITransientSideChatSource {
@@ -45,10 +50,6 @@ interface ITransientSideChatSource {
 }
 
 interface ITransientSideChatSourceWidget {
-	readonly inputEditor: ICodeEditor;
-	readonly inputPart: {
-		readonly hasActiveToolConfirmationCarousel: boolean;
-	};
 	focusInput(): void;
 }
 
@@ -135,26 +136,6 @@ export function getTransientSideChatStatusAnnouncement(previousStatus: SessionSt
 	}
 }
 
-export function shouldDismissTransientSideChatFromSourceInput(state: {
-	readonly visible: boolean;
-	readonly defaultPrevented: boolean;
-	readonly confirmationVisible: boolean;
-	readonly suggestVisible: boolean;
-	readonly hoverVisible: boolean;
-	readonly requestInProgress: boolean;
-	readonly speechToTextRecording: boolean;
-	readonly currentlyEditing: boolean;
-}): boolean {
-	return state.visible
-		&& !state.defaultPrevented
-		&& !state.confirmationVisible
-		&& !state.suggestVisible
-		&& !state.hoverVisible
-		&& !state.requestInProgress
-		&& !state.speechToTextRecording
-		&& !state.currentlyEditing;
-}
-
 export function getTransientSideChatPresentation(status: SessionStatus): {
 	readonly statusLabel: string;
 	readonly promoteLabel: string;
@@ -182,6 +163,46 @@ export function getTransientSideChatPresentation(status: SessionStatus): {
 	}
 }
 
+export class CloseTransientSideChatAction extends Action2 {
+	static readonly ID = 'sessions.closeTransientSideChat';
+
+	constructor() {
+		super({
+			id: CloseTransientSideChatAction.ID,
+			title: localize('transientSideChat.close', "Close Side Question"),
+			f1: false,
+			keybinding: {
+				primary: KeyCode.Escape,
+				weight: KeybindingWeight.SessionsContrib,
+				when: ContextKeyExpr.and(
+					IsSessionsWindowContext,
+					TransientSideChatDismissibleContext,
+					ContextKeyExpr.or(ChatContextKeys.inputHasFocus, TransientSideChatFocusedContext),
+					SuggestContext.Visible.toNegated(),
+					EditorContextKeys.hoverVisible.negate(),
+					ChatContextKeys.requestInProgress.negate(),
+					ChatContextKeys.speechToTextRecording.negate(),
+					ChatContextKeys.currentlyEditing.negate(),
+					ChatContextKeys.currentlyEditingInput.negate(),
+					ChatContextKeys.Editing.hasToolConfirmation.negate(),
+					ChatContextKeys.Editing.hasElicitationRequest.negate(),
+					ChatContextKeys.Editing.hasQuestionCarousel.negate(),
+				),
+			},
+		});
+	}
+
+	override run(accessor: ServicesAccessor): void {
+		const contextKeyService = accessor.get(IContextKeyService);
+		const source = contextKeyService.getContext(dom.getActiveElement()).getValue<string>(TransientSideChatSourceContext.key);
+		if (!source) {
+			return;
+		}
+		accessor.get(ITransientSideChatService).dismiss(URI.parse(source));
+		announceStatus(localize('transientSideChat.closedStatus', "Side question closed"));
+	}
+}
+
 export class TransientSideChatWidget extends Disposable {
 	readonly element: HTMLElement;
 	readonly hasContent: IObservable<boolean>;
@@ -199,6 +220,8 @@ export class TransientSideChatWidget extends Disposable {
 	private readonly _sourceContextKeyService: IContextKeyService;
 	private readonly _scopedContextKeyService: IContextKeyService;
 	private readonly _scopedInstantiationService: IInstantiationService;
+	private readonly _dismissibleContext: IContextKey<boolean>;
+	private readonly _sourceContext: IContextKey<string>;
 	private readonly _promoteAction: Action;
 	private readonly _closeAction: Action;
 
@@ -304,6 +327,16 @@ export class TransientSideChatWidget extends Disposable {
 		this._scopedInstantiationService = this._register(instantiationService.createChild(new ServiceCollection(
 			[IContextKeyService, this._scopedContextKeyService],
 		)));
+		this._dismissibleContext = TransientSideChatDismissibleContext.bindTo(this._sourceContextKeyService);
+		this._sourceContext = TransientSideChatSourceContext.bindTo(this._sourceContextKeyService);
+		this._register(toDisposable(() => {
+			this._dismissibleContext.reset();
+			this._sourceContext.reset();
+		}));
+		const focusedContext = TransientSideChatFocusedContext.bindTo(this._scopedContextKeyService);
+		const focusTracker = this._register(dom.trackFocus(this.element));
+		this._register(focusTracker.onDidFocus(() => focusedContext.set(true)));
+		this._register(focusTracker.onDidBlur(() => focusedContext.set(false)));
 
 		this._state = derived(this, reader => {
 			const source = this._source.read(reader);
@@ -325,42 +358,6 @@ export class TransientSideChatWidget extends Disposable {
 			}
 		}));
 		this._register(autorun(reader => this._renderState(this._state.read(reader), reader)));
-		this._register(dom.addDisposableListener(this.element, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
-			if (event.key !== 'Escape') {
-				return;
-			}
-			if (event.defaultPrevented || !this._state.get() || this._state.get()?.promoting) {
-				return;
-			}
-			event.preventDefault();
-			event.stopPropagation();
-			this._dismiss();
-		}));
-		const sourceInputEditor = this._mainWidget.inputEditor.getDomNode();
-		if (sourceInputEditor) {
-			this._register(dom.addDisposableListener(sourceInputEditor, dom.EventType.KEY_DOWN, (event: KeyboardEvent) => {
-				if (event.key !== 'Escape' || !this._mainWidget.inputEditor.hasTextFocus()) {
-					return;
-				}
-				const focusedContext = this._sourceContextKeyService.getContext(dom.getActiveElement());
-				if (!shouldDismissTransientSideChatFromSourceInput({
-					visible: !!this._state.get() && !this._state.get()?.promoting,
-					defaultPrevented: event.defaultPrevented,
-					confirmationVisible: this._mainWidget.inputPart.hasActiveToolConfirmationCarousel,
-					suggestVisible: focusedContext.getValue<boolean>('suggestWidgetVisible') ?? false,
-					hoverVisible: focusedContext.getValue<boolean>(EditorContextKeys.hoverVisible.key) ?? false,
-					requestInProgress: focusedContext.getValue<boolean>(ChatContextKeys.requestInProgress.key) ?? false,
-					speechToTextRecording: focusedContext.getValue<boolean>(ChatContextKeys.speechToTextRecording.key) ?? false,
-					currentlyEditing: (focusedContext.getValue<boolean>(ChatContextKeys.currentlyEditing.key) ?? false)
-						|| (focusedContext.getValue<boolean>(ChatContextKeys.currentlyEditingInput.key) ?? false),
-				})) {
-					return;
-				}
-				event.preventDefault();
-				event.stopPropagation();
-				this._dismiss();
-			}));
-		}
 	}
 
 	setSource(chat: IChat, session: ISession | undefined): void {
@@ -403,7 +400,10 @@ export class TransientSideChatWidget extends Disposable {
 
 	private _renderState(state: IResolvedTransientSideChatState | undefined, reader: IReader): void {
 		const visible = !!state;
+		const restoreFocus = !state && dom.isAncestorOfActiveElement(this.element);
 		this.element.classList.toggle('hidden', !visible);
+		this._dismissibleContext.set(!!state && !state.promoting);
+		this._sourceContext.set(state?.sourceChatResource.toString() ?? '');
 		if (!state) {
 			this._card.classList.add('hidden');
 			this._progressSideChatResource = undefined;
@@ -414,6 +414,9 @@ export class TransientSideChatWidget extends Disposable {
 			this._clearSideModel();
 			this._disposeWidget();
 			this._syncWidgetVisibility();
+			if (restoreFocus) {
+				this._mainWidget.focusInput();
+			}
 			return;
 		}
 
@@ -643,7 +646,7 @@ export class TransientSideChatWidget extends Disposable {
 	private _dismiss(): void {
 		const state = this._state.get();
 		if (state) {
-			this._transientSideChatService.removeBySideChat(state.sideChat.resource);
+			this._transientSideChatService.dismiss(state.sourceChatResource);
 			this._mainWidget.focusInput();
 			announceStatus(localize('transientSideChat.closedStatus', "Side question closed"));
 		}

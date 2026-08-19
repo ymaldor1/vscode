@@ -13,7 +13,7 @@ import { URI } from '../../../../../base/common/uri.js';
 import { upcastPartial } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ICodeEditor } from '../../../../../editor/browser/editorBrowser.js';
-import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
+import { ContextKeyValue, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IHoverService } from '../../../../../platform/hover/browser/hover.js';
 import { MockContextKeyService } from '../../../../../platform/keybinding/test/common/mockKeybindingService.js';
 import { ILogService, NullLogService } from '../../../../../platform/log/common/log.js';
@@ -26,9 +26,10 @@ import { ChatCollapsibleContentPart } from '../../../../../workbench/contrib/cha
 import { ChatToolInvocation } from '../../../../../workbench/contrib/chat/common/model/chatProgressTypes/chatToolInvocation.js';
 import { ToolDataSource } from '../../../../../workbench/contrib/chat/common/tools/languageModelToolsService.js';
 import { ChatViewModel, IChatResponseViewModel } from '../../../../../workbench/contrib/chat/common/model/chatViewModel.js';
+import { TransientSideChatFocusedContext, TransientSideChatSourceContext } from '../../../../common/contextkeys.js';
 import { IChat, ISession, SessionStatus } from '../../../../services/sessions/common/session.js';
 import { IResolvedTransientSideChatState, ITransientSideChatService, ITransientSideChatState } from '../../browser/transientSideChatService.js';
-import { getTransientSideChatModelActivity, getTransientSideChatPinnedResponseHeight, getTransientSideChatPresentation, getTransientSideChatResponseHeight, getTransientSideChatStatusAnnouncement, hasTransientSideChatCompletedResponse, shouldDismissTransientSideChatFromSourceInput, shouldShowTransientSideChatProgress, TransientSideChatWidget } from '../../browser/transientSideChatWidget.js';
+import { CloseTransientSideChatAction, getTransientSideChatModelActivity, getTransientSideChatPinnedResponseHeight, getTransientSideChatPresentation, getTransientSideChatResponseHeight, getTransientSideChatStatusAnnouncement, hasTransientSideChatCompletedResponse, shouldShowTransientSideChatProgress, TransientSideChatWidget } from '../../browser/transientSideChatWidget.js';
 
 suite('TransientSideChatWidget', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
@@ -199,35 +200,6 @@ suite('TransientSideChatWidget', () => {
 		});
 	});
 
-	test('defers source-input Escape dismissal to active input interactions', () => {
-		const idle = {
-			visible: true,
-			defaultPrevented: false,
-			confirmationVisible: false,
-			suggestVisible: false,
-			hoverVisible: false,
-			requestInProgress: false,
-			speechToTextRecording: false,
-			currentlyEditing: false,
-		};
-
-		assert.deepStrictEqual({
-			idle: shouldDismissTransientSideChatFromSourceInput(idle),
-			suggest: shouldDismissTransientSideChatFromSourceInput({ ...idle, suggestVisible: true }),
-			confirmation: shouldDismissTransientSideChatFromSourceInput({ ...idle, confirmationVisible: true }),
-			request: shouldDismissTransientSideChatFromSourceInput({ ...idle, requestInProgress: true }),
-			dictation: shouldDismissTransientSideChatFromSourceInput({ ...idle, speechToTextRecording: true }),
-			editing: shouldDismissTransientSideChatFromSourceInput({ ...idle, currentlyEditing: true }),
-		}, {
-			idle: true,
-			suggest: false,
-			confirmation: false,
-			request: false,
-			dictation: false,
-			editing: false,
-		});
-	});
-
 	test('marks the current card failed when its chat model is unavailable', async () => {
 		const failures: string[] = [];
 		const resources = [URI.parse('test:///missing-model'), URI.parse('test:///rejected-model')];
@@ -304,6 +276,43 @@ suite('TransientSideChatWidget', () => {
 		assert.strictEqual(focusCount, 1);
 	});
 
+	test('dismisses through a scoped Escape command', () => {
+		const source = URI.parse('test:///source');
+		const dismissed: string[] = [];
+		const instantiationService = disposables.add(new TestInstantiationService());
+		instantiationService.stub(IContextKeyService, upcastPartial<IContextKeyService>({
+			getContext: () => ({
+				getValue: <T extends ContextKeyValue>(key: string) => (key === TransientSideChatSourceContext.key ? source.toString() : undefined) as T | undefined,
+			}),
+		}));
+		instantiationService.stub(ITransientSideChatService, upcastPartial<ITransientSideChatService>({
+			dismiss: resource => dismissed.push(resource.toString()),
+		}));
+
+		const action = new CloseTransientSideChatAction();
+		action.run(instantiationService);
+		const keybinding = Array.isArray(action.desc.keybinding) ? action.desc.keybinding[0] : action.desc.keybinding;
+		const when = keybinding?.when?.serialize() ?? '';
+
+		assert.deepStrictEqual({
+			dismissed,
+			inputFocus: when.includes('chatInputHasFocus'),
+			cardFocus: when.includes(TransientSideChatFocusedContext.key),
+			suggestionPrecedence: when.includes('!suggestWidgetVisible'),
+			confirmationPrecedence: when.includes('!chatHasToolConfirmation'),
+			elicitationPrecedence: when.includes('!chatHasElicitationRequest'),
+			questionPrecedence: when.includes('!chatHasQuestionCarousel'),
+		}, {
+			dismissed: [source.toString()],
+			inputFocus: true,
+			cardFocus: true,
+			suggestionPrecedence: true,
+			confirmationPrecedence: true,
+			elicitationPrecedence: true,
+			questionPrecedence: true,
+		});
+	});
+
 	test('does not replay the creation announcement after revisiting the source chat', () => {
 		const sourceChat = upcastPartial<IChat>({ resource: URI.parse('test:///source') });
 		const otherChat = upcastPartial<IChat>({ resource: URI.parse('test:///other') });
@@ -364,7 +373,7 @@ suite('TransientSideChatWidget', () => {
 		}));
 
 		const states = observableValue<readonly ITransientSideChatState[]>(disposables, []);
-		const removedSideChats: string[] = [];
+		const dismissedSources: string[] = [];
 		const sourceChat = upcastPartial<IChat>({ resource: URI.parse('test:///source') });
 		const sideChatDescription = observableValue<MarkdownString | undefined>(disposables, undefined);
 		const sideChat = upcastPartial<IChat>({
@@ -382,8 +391,13 @@ suite('TransientSideChatWidget', () => {
 				sourceChat,
 				sideChat,
 			}),
+			dismiss: resource => {
+				dismissedSources.push(resource.toString());
+				if (states.get().some(state => state.sourceChatResource.toString() === resource.toString())) {
+					states.set([], undefined);
+				}
+			},
 			removeBySideChat: resource => {
-				removedSideChats.push(resource.toString());
 				if (states.get().some(state => state.sideChatResource.toString() === resource.toString())) {
 					states.set([], undefined);
 				}
@@ -463,7 +477,7 @@ suite('TransientSideChatWidget', () => {
 			progressHiddenAfterFailure,
 			pinnedLayoutCalls,
 			nestedWidgetDisposeCount,
-			removedSideChat: removedSideChats.at(-1),
+			dismissedSource: dismissedSources.at(-1),
 			hostHiddenAfterClose: persistentContent.querySelector('.transient-side-chat-host')?.classList.contains('hidden'),
 			residualPillCount: persistentContent.querySelectorAll('.transient-side-chat-collapsed').length,
 			nestedComposerCount: persistentContent.querySelectorAll('.transient-side-chat-widget .interactive-input-part:not(.chat-input-hidden)').length,
@@ -479,7 +493,7 @@ suite('TransientSideChatWidget', () => {
 			progressHiddenAfterFailure: true,
 			pinnedLayoutCalls: [[172, 800]],
 			nestedWidgetDisposeCount: 1,
-			removedSideChat: sideChat.resource.toString(),
+			dismissedSource: sourceChat.resource.toString(),
 			hostHiddenAfterClose: true,
 			residualPillCount: 0,
 			nestedComposerCount: 0,

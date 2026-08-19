@@ -25,7 +25,7 @@ export interface IPreparedSideChat {
 
 export interface ISideChatOrchestrationService {
 	readonly _serviceBrand: undefined;
-	presentAndSend(session: ISession, sourceChat: IChat, sideChat: IChat, requestOptions: ISendRequestOptions): Promise<void>;
+	prepare(session: ISession, sourceChat: IChat, sideChat: IChat, question: string): Promise<IPreparedSideChat>;
 	createAndSend(session: ISession, sourceChat: IChat, turnId: string, requestOptions: ISendRequestOptions, selection?: ISideChatSelection): Promise<IChat>;
 	createAndPresent(session: ISession, sourceChat: IChat, turnId: string, question: string, selection?: ISideChatSelection): Promise<IPreparedSideChat>;
 }
@@ -40,11 +40,6 @@ export class SideChatOrchestrationService implements ISideChatOrchestrationServi
 		@ITransientSideChatService private readonly transientSideChatService: ITransientSideChatService,
 	) { }
 
-	async presentAndSend(session: ISession, sourceChat: IChat, sideChat: IChat, requestOptions: ISendRequestOptions): Promise<void> {
-		const prepared = await this._present(session, sourceChat, sideChat, requestOptions.query);
-		await prepared.send(requestOptions);
-	}
-
 	async createAndSend(session: ISession, sourceChat: IChat, turnId: string, requestOptions: ISendRequestOptions, selection?: ISideChatSelection): Promise<IChat> {
 		const prepared = await this.createAndPresent(session, sourceChat, turnId, requestOptions.query, selection);
 		await prepared.send(requestOptions);
@@ -53,10 +48,10 @@ export class SideChatOrchestrationService implements ISideChatOrchestrationServi
 
 	async createAndPresent(session: ISession, sourceChat: IChat, turnId: string, question: string, selection?: ISideChatSelection): Promise<IPreparedSideChat> {
 		const sideChat = await this.sessionsManagementService.createSideChatInSession(session, sourceChat.resource, turnId, selection);
-		return this._present(session, sourceChat, sideChat, question);
+		return this.prepare(session, sourceChat, sideChat, question);
 	}
 
-	private async _present(session: ISession, sourceChat: IChat, sideChat: IChat, question: string): Promise<IPreparedSideChat> {
+	async prepare(session: ISession, sourceChat: IChat, sideChat: IChat, question: string): Promise<IPreparedSideChat> {
 		const presentation = await this.transientSideChatService.show(session, sourceChat, sideChat, question)
 			? SideChatPresentation.Transient
 			: SideChatPresentation.Full;

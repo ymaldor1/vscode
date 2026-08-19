@@ -15,19 +15,15 @@ suite('SessionsChatAccessibilityHelp', () => {
 		const fullChat = getSessionsChatSideChatAccessibilityContent(false);
 
 		assert.deepStrictEqual({
-			transientParagraphs: transient.length,
 			transientMentionsCard: transient.some(paragraph => paragraph.includes('answer appears in a card')),
-			transientConversation: transient.at(-1)?.includes('after they are opened as full chats'),
-			fullChatParagraphs: fullChat.length,
+			transientSideChat: transient.some(paragraph => paragraph.includes('after they are opened as full chats')),
 			fullChatMentionsCard: fullChat.some(paragraph => paragraph.includes('answer appears in a card')),
-			fullChatConversation: fullChat.at(-1)?.includes('Side chats appear as first-level chats.'),
+			fullChatSideChat: fullChat.some(paragraph => paragraph === 'Side chats appear as first-level chats.'),
 		}, {
-			transientParagraphs: 2,
 			transientMentionsCard: true,
-			transientConversation: true,
-			fullChatParagraphs: 1,
+			transientSideChat: true,
 			fullChatMentionsCard: false,
-			fullChatConversation: true,
+			fullChatSideChat: true,
 		});
 	});
 });

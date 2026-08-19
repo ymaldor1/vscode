@@ -60,7 +60,8 @@ suite('SideChatOrchestration', () => {
 	test('keeps a transient side chat out of visible navigation while awaiting its send', async () => {
 		const { orchestrationService, calls, sendOptions } = setup(true);
 
-		await orchestrationService.presentAndSend(session, sourceChat, sideChat, { query: 'question' });
+		const prepared = await orchestrationService.prepare(session, sourceChat, sideChat, 'question');
+		await prepared.send({ query: 'question' });
 
 		assert.deepStrictEqual({
 			calls,
@@ -79,7 +80,7 @@ suite('SideChatOrchestration', () => {
 		const { orchestrationService, calls } = setup(true, new Error('send failed'));
 
 		await assert.rejects(
-			orchestrationService.presentAndSend(session, sourceChat, sideChat, { query: 'question' }),
+			orchestrationService.prepare(session, sourceChat, sideChat, 'question').then(prepared => prepared.send({ query: 'question' })),
 			/send failed/,
 		);
 
@@ -93,7 +94,8 @@ suite('SideChatOrchestration', () => {
 	test('falls back to the normal full chat when no source view can host it', async () => {
 		const { orchestrationService, calls, sendOptions } = setup(false);
 
-		await orchestrationService.presentAndSend(session, sourceChat, sideChat, { query: 'question' });
+		const prepared = await orchestrationService.prepare(session, sourceChat, sideChat, 'question');
+		await prepared.send({ query: 'question' });
 
 		assert.deepStrictEqual({
 			calls,
