@@ -430,13 +430,14 @@ suite('TransientSideChatWidget', () => {
 		states.set([{ ...state, failed: true }], undefined);
 		const progressHiddenAfterFailure = persistentContent.querySelector('.transient-side-chat-progress')?.classList.contains('hidden');
 		const pinnedLayoutCalls: [number, number][] = [];
+		let nestedWidgetDisposeCount = 0;
 		const nestedWidget = upcastPartial<ChatWidget>({
 			viewportHeight: 77,
 			scrollHeight: 77,
 			layout: (height, width) => pinnedLayoutCalls.push([height, width]),
 			setModel: () => undefined,
 			setVisible: () => undefined,
-			dispose: () => undefined,
+			dispose: () => nestedWidgetDisposeCount++,
 		});
 		const nestedWidgetSlot = Reflect.get(widget, '_widget') as { value: ChatWidget | undefined };
 		nestedWidgetSlot.value = nestedWidget;
@@ -447,6 +448,7 @@ suite('TransientSideChatWidget', () => {
 		Object.defineProperty(widgetHost, 'clientHeight', { configurable: true, value: 173 });
 		Object.defineProperty(widgetHost, 'clientWidth', { configurable: true, value: 800 });
 		widgetHost.dispatchEvent(new CustomEvent(ChatCollapsibleContentPart.userToggleEvent, { bubbles: true }));
+		widget.layout(1000, 900);
 		persistentContent.querySelector<HTMLElement>('.transient-side-chat-actions [aria-label="Close Side Question"]')?.click();
 
 		assert.deepStrictEqual({
@@ -460,6 +462,7 @@ suite('TransientSideChatWidget', () => {
 			progressActivity,
 			progressHiddenAfterFailure,
 			pinnedLayoutCalls,
+			nestedWidgetDisposeCount,
 			removedSideChat: removedSideChats.at(-1),
 			hostHiddenAfterClose: persistentContent.querySelector('.transient-side-chat-host')?.classList.contains('hidden'),
 			residualPillCount: persistentContent.querySelectorAll('.transient-side-chat-collapsed').length,
@@ -475,6 +478,7 @@ suite('TransientSideChatWidget', () => {
 			progressActivity: 'Starting MCP servers',
 			progressHiddenAfterFailure: true,
 			pinnedLayoutCalls: [[172, 800]],
+			nestedWidgetDisposeCount: 1,
 			removedSideChat: sideChat.resource.toString(),
 			hostHiddenAfterClose: true,
 			residualPillCount: 0,

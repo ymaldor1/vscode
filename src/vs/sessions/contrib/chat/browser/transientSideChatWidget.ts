@@ -10,7 +10,7 @@ import { Action } from '../../../../base/common/actions.js';
 import { ActionBar } from '../../../../base/browser/ui/actionbar/actionbar.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
-import { Disposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { autorun, derived, IObservable, IReader, observableValue } from '../../../../base/common/observable.js';
 import { isEqual } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -193,6 +193,8 @@ export class TransientSideChatWidget extends Disposable {
 	private readonly _progressLabel: HTMLElement;
 	private readonly _widgetHost: HTMLElement;
 	private readonly _widget = this._register(new MutableDisposable<ChatWidget>());
+	private readonly _widgetDisposables = this._register(new MutableDisposable<DisposableStore>());
+	private readonly _scheduledWidgetRefresh = this._register(new MutableDisposable<IDisposable>());
 	private readonly _sourceContextKeyService: IContextKeyService;
 	private readonly _scopedContextKeyService: IContextKeyService;
 	private readonly _scopedInstantiationService: IInstantiationService;
@@ -216,6 +218,9 @@ export class TransientSideChatWidget extends Disposable {
 	private _waitingForFinalResponse = false;
 	private _fixedResponseHeight: number | undefined;
 	private _lastResponseLayoutHeight: number | undefined;
+	private _lastWidgetLayout: { readonly height: number; readonly width: number } | undefined;
+	private _cardChromeHeight: number | undefined;
+	private _widgetWidth: number | undefined;
 	private _minimumResponseHeight = MIN_RESPONSE_VIEWPORT_HEIGHT;
 	private _chatActivity = '';
 
@@ -385,16 +390,8 @@ export class TransientSideChatWidget extends Disposable {
 
 	layout(height: number, width: number): void {
 		this._lastLayout = { height, width };
-		const widget = this._widget.value;
-		if (!widget) {
-			return;
-		}
-		const widgetHeight = this._progressVisible
-			? MIN_RESPONSE_VIEWPORT_HEIGHT
-			: getTransientSideChatResponseHeight(height, this._fixedResponseHeight ?? widget.scrollHeight, this._header.offsetHeight, this._minimumResponseHeight);
-		this._lastResponseLayoutHeight = widgetHeight;
-		const widgetWidth = this._widgetHost.clientWidth || Math.max(0, Math.min(width - CHAT_INPUT_HORIZONTAL_INSET, CHAT_CONTENT_MAX_WIDTH));
-		widget.layout(widgetHeight, widgetWidth);
+		this._measureCardLayout();
+		this._layoutWidget();
 	}
 
 	override dispose(): void {
@@ -413,6 +410,7 @@ export class TransientSideChatWidget extends Disposable {
 			this._fixedResponseHeight = undefined;
 			this._setProgressVisible(false);
 			this._clearSideModel();
+			this._disposeWidget();
 			this._syncWidgetVisibility();
 			return;
 		}
@@ -422,11 +420,11 @@ export class TransientSideChatWidget extends Disposable {
 		this._closeAction.enabled = !state.promoting;
 
 		this._questionText.textContent = state.question;
+		this._cardChromeHeight = undefined;
 
 		const status = state.failed ? SessionStatus.Error : state.sideChat.status.read(reader);
 		const activity = state.sideChat.description.read(reader);
 		this._chatActivity = (activity && renderAsPlaintext(activity).trim()) || '';
-		this._updateProgressLabel();
 		const sideChatResource = state.sideChatResource.toString();
 		if (this._progressSideChatResource !== sideChatResource) {
 			this._progressSideChatResource = sideChatResource;
@@ -447,13 +445,11 @@ export class TransientSideChatWidget extends Disposable {
 		this._statusText.classList.toggle('needs-input', presentation.className === 'needs-input');
 		this._statusText.classList.toggle('error', presentation.className === 'error');
 		this._promoteAction.label = presentation.promoteLabel;
-		this._updateProgress(status);
+		this._refreshProgress(status);
 
 		this._ensureSideModel(state);
 		this._syncWidgetVisibility();
-		if (this._lastLayout) {
-			this.layout(this._lastLayout.height, this._lastLayout.width);
-		}
+		this._scheduleWidgetRefresh();
 	}
 
 	private _ensureSideModel(state: IResolvedTransientSideChatState): void {
@@ -482,17 +478,11 @@ export class TransientSideChatWidget extends Disposable {
 			this._modelRef.value = ref;
 			setModelPreservingInputTypedWhileLoading(widget, inputBeforeLoad, () => widget.setModel(ref.object));
 			widget.scrollTop = 0;
-			this._progressModelListener.value = widget.viewModel?.onDidChange(() => {
-				this._updateProgressLabel();
-				this._updateProgress();
-			});
+			this._progressModelListener.value = widget.viewModel?.onDidChange(() => this._refreshProgress());
 			this.element.dataset.transientChatResource = resource.toString();
-			this._updateProgressLabel();
-			this._updateProgress();
+			this._refreshProgress();
 			this._syncWidgetVisibility();
-			if (this._lastLayout) {
-				this.layout(this._lastLayout.height, this._lastLayout.width);
-			}
+			this._scheduleWidgetRefresh();
 		}, error => {
 			if (cts.token.isCancellationRequested || !isEqual(this._currentSideChatResource, resource)) {
 				return;
@@ -537,36 +527,37 @@ export class TransientSideChatWidget extends Disposable {
 		this._widget.value = widget;
 		widget.render(this._widgetHost);
 		widget.setInputVisible(false);
-		this._register(widget.holdAutoScroll());
-		this._register(widget.onDidChangeContentHeight(() => {
-			this._updateProgressLabel();
-			this._updateProgress();
-			if (this._lastLayout) {
-				this.layout(this._lastLayout.height, this._lastLayout.width);
-			}
-		}));
+		const widgetDisposables = new DisposableStore();
+		widgetDisposables.add(widget.holdAutoScroll());
+		widgetDisposables.add(widget.onDidChangeContentHeight(() => this._scheduleWidgetRefresh()));
+		this._widgetDisposables.value = widgetDisposables;
 		widget.setVisible(false);
-		if (this._lastLayout) {
-			this.layout(this._lastLayout.height, this._lastLayout.width);
-		}
+		this._scheduleWidgetRefresh();
 		return widget;
 	}
 
-	private _updateProgress(status?: SessionStatus): void {
+	private _refreshProgress(status?: SessionStatus): void {
 		const state = this._state.get();
 		if (!state) {
 			this._setProgressVisible(false);
 			return;
 		}
 		const currentStatus = status ?? (state.failed ? SessionStatus.Error : state.sideChat.status.get());
-		if (hasTransientSideChatCompletedResponse(this._widget.value, state.sideChat.resource)) {
+		const viewModel = this._widget.value?.viewModel;
+		const response = viewModel && isEqual(viewModel.sessionResource, state.sideChatResource)
+			? viewModel.getItems().findLast(isResponseVM)
+			: undefined;
+		if (response?.isComplete) {
 			this._waitingForFinalResponse = false;
 		}
-		this._setProgressVisible(shouldShowTransientSideChatProgress(currentStatus, this._waitingForFinalResponse));
+		const visible = shouldShowTransientSideChatProgress(currentStatus, this._waitingForFinalResponse);
+		this._setProgressVisible(visible);
+		if (visible) {
+			this._updateProgressLabel(response);
+		}
 	}
 
-	private _updateProgressLabel(): void {
-		const response = this._widget.value?.viewModel?.getItems().findLast(isResponseVM);
+	private _updateProgressLabel(response = this._widget.value?.viewModel?.getItems().findLast(isResponseVM)): void {
 		const modelActivity = response ? getTransientSideChatModelActivity(response.response.value) : undefined;
 		this._progressLabel.textContent = modelActivity || this._chatActivity || localize('transientSideChat.workingOnIt', "Working on it...");
 	}
@@ -578,9 +569,7 @@ export class TransientSideChatWidget extends Disposable {
 		this._progressVisible = visible;
 		this._progress.classList.toggle('hidden', !visible);
 		this._widgetHost.classList.toggle('pending', visible);
-		if (visible) {
-			this._minimumResponseHeight = Math.max(MIN_RESPONSE_VIEWPORT_HEIGHT, this._progress.offsetHeight);
-		}
+		this._scheduleWidgetRefresh();
 	}
 
 	private _clearSideModel(): void {
@@ -591,6 +580,57 @@ export class TransientSideChatWidget extends Disposable {
 		this._widget.value?.setModel(undefined);
 		this._modelRef.clear();
 		delete this.element.dataset.transientChatResource;
+	}
+
+	private _disposeWidget(): void {
+		this._scheduledWidgetRefresh.clear();
+		this._widgetDisposables.clear();
+		this._widget.clear();
+		dom.clearNode(this._widgetHost);
+		this._lastWidgetLayout = undefined;
+		this._cardChromeHeight = undefined;
+		this._widgetWidth = undefined;
+	}
+
+	private _scheduleWidgetRefresh(): void {
+		if (!this._lastLayout || this._scheduledWidgetRefresh.value) {
+			return;
+		}
+		this._scheduledWidgetRefresh.value = dom.scheduleAtNextAnimationFrame(dom.getWindow(this.element), () => {
+			this._scheduledWidgetRefresh.clear();
+			if (!this._widget.value || !this._state.get()) {
+				return;
+			}
+			this._measureCardLayout();
+			this._layoutWidget();
+		});
+	}
+
+	private _measureCardLayout(): void {
+		if (!this._widget.value || !this._lastLayout || !this._state.get()) {
+			return;
+		}
+		this._cardChromeHeight = this._header.offsetHeight;
+		this._widgetWidth = this._widgetHost.clientWidth || Math.max(0, Math.min(this._lastLayout.width - CHAT_INPUT_HORIZONTAL_INSET, CHAT_CONTENT_MAX_WIDTH));
+		if (this._progressVisible) {
+			this._minimumResponseHeight = Math.max(MIN_RESPONSE_VIEWPORT_HEIGHT, this._progress.offsetHeight);
+		}
+	}
+
+	private _layoutWidget(): void {
+		const widget = this._widget.value;
+		if (!widget || !this._lastLayout || this._cardChromeHeight === undefined || this._widgetWidth === undefined) {
+			return;
+		}
+		const widgetHeight = this._progressVisible
+			? MIN_RESPONSE_VIEWPORT_HEIGHT
+			: getTransientSideChatResponseHeight(this._lastLayout.height, this._fixedResponseHeight ?? widget.scrollHeight, this._cardChromeHeight, this._minimumResponseHeight);
+		this._lastResponseLayoutHeight = widgetHeight;
+		if (this._lastWidgetLayout?.height === widgetHeight && this._lastWidgetLayout.width === this._widgetWidth) {
+			return;
+		}
+		this._lastWidgetLayout = { height: widgetHeight, width: this._widgetWidth };
+		widget.layout(widgetHeight, this._widgetWidth);
 	}
 
 	private _syncWidgetVisibility(): void {
